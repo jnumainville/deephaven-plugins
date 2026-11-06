@@ -1,0 +1,19 @@
+{
+  "extends": "@deephaven/tsconfig",
+  "compilerOptions": {
+    "target": "es2020",
+    "composite": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "types": [],
+    "emitDeclarationOnly": false,
+    "noEmit": false
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.json"],
+  "exclude": [
+    "**/node_modules",
+    "src/**/*.test.*",
+    "src/**/__tests__/**",
+    "dist"
+  ]
+}

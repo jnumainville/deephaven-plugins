@@ -1,19 +1,41 @@
-"""Server-only registration; JS assets and the message stream arrive in PR 2."""
+"""Register Sonar's bounded widget stream and packaged JavaScript plugin."""
 
 from __future__ import annotations
 
 import json
 
 from deephaven.plugin import Callback, Registration
-from deephaven.plugin.object_type import Exporter, FetchOnlyObjectType
+from deephaven.plugin.object_type import BidirectionalObjectType, MessageStream
+from deephaven.plugin.utilities import DheSafeCallbackWrapper, create_js_plugin
 
+from .errors import SonarError
 from .figure import Figure
 
 NAME = "deephaven.plot.sonar.Figure"
 
 
-class FigureType(FetchOnlyObjectType):
-    """Serialize a spec and precisely two table references."""
+class FigureConnection(MessageStream):
+    """Keep one client's stream alive without owning the shared figure's lifetime."""
+
+    def __init__(self, figure: Figure) -> None:
+        """Retain this connection's figure until the client disconnects."""
+        self._figure: Figure | None = figure
+
+    def on_data(self, payload: bytes, references: list[object]) -> None:
+        """Reject commands until interaction and live-spec protocols are implemented."""
+        if self._figure is None:
+            raise SonarError("CONNECTION_CLOSED", "The Sonar stream is closed")
+        raise SonarError(
+            "UNSUPPORTED_MESSAGE", "Client commands are not implemented yet"
+        )
+
+    def on_close(self) -> None:
+        """Release only this connection's reference, never close a shared figure."""
+        self._figure = None
+
+
+class FigureType(BidirectionalObjectType):
+    """Send one initial spec with exactly two tables and retain a widget stream."""
 
     @property
     def name(self) -> str:
@@ -24,25 +46,28 @@ class FigureType(FetchOnlyObjectType):
         """Accept only Sonar figure instances for this serializer."""
         return isinstance(obj, Figure)
 
-    def to_bytes(self, exporter: Exporter, obj: object) -> bytes:
-        """Serialize a validated spec and export exactly two table references."""
+    def create_client_connection(
+        self, obj: object, connection: MessageStream
+    ) -> MessageStream:
+        """Push the complete initial figure without a client retrieval round trip."""
         if not isinstance(obj, Figure):
             raise TypeError("Expected a Sonar Figure")
         tables = obj.tables
-        references = {
-            name: exporter.reference(tables[name]).index for name in ("marks", "keys")
-        }
-        return json.dumps(
-            {"spec": obj.spec, "tables": references},
+        payload = json.dumps(
+            {"type": "FIGURE", "spec": obj.spec, "tables": {"marks": 0, "keys": 1}},
             allow_nan=False,
             separators=(",", ":"),
         ).encode("utf-8")
+        connection.on_data(payload, [tables["marks"], tables["keys"]])
+        return FigureConnection(obj)
 
 
 class SonarRegistration(Registration):
-    """Register the Python object type without advertising a nonexistent renderer."""
+    """Register the figure stream and the packaged model-only widget plugin."""
 
     @classmethod
     def register_into(cls, callback: Callback) -> None:
-        """Install the fetch-only figure serializer in the plugin registry."""
+        """Install object and JS plugins through the Core/Core+ compatible wrapper."""
+        callback = DheSafeCallbackWrapper(callback)
         callback.register(FigureType)
+        callback.register(create_js_plugin("deephaven.plot.sonar", "_js"))

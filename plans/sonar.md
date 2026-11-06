@@ -452,10 +452,11 @@ Code shape (Python):
 
 - Hashes: Guava `Hashing.murmur3_128().hashUnencodedChars(encoded).asLong()`. Each tuple value encodes as `<Java-type>:N;` for null or `<Java-type>:V<UTF-16-length>:<String.valueOf(value)>;`; concatenate values, with `""` for the empty tuple. An engine count over distinct `(Id, Key)` pairs rejects null hashes or collisions; repeated tuples are allowed. Shared vectors live in `test/hash_vectors.json`.
 - `i64` split: use Java `Long.rotateRight(v, 32)` and boxed `Long.intValue()` for the high word, and boxed `Long.intValue()` for the low word. Deephaven's parser rejects `>>`, and null-aware casts can change raw bits. Restore JS API null words to `0x80000000` before recombination. Instant/ZonedDateTime use epoch nanos, LocalDate epoch days, LocalTime nanos since midnight; the spec retains the dtype. The shader subtracts a per-frame origin in u32 math before converting to f32. P stores hi/lo f32 for `f64` slots too.
-- Slot map keyed by `RowId`; falls back to `rowKey.asNumber()` (keys ≥ 2⁵³ unsupported, asserted in tests). A filter swap diffs old and new snapshots by `RowId` and uploads only the difference.
-- `DeltaSource` interface: `onSnapshot(columns: TypedArray[], rowIds: BigInt64Array)`, `onDelta({added, removed, modified}: {rowIds, columns})`; `transport/jsapi/` adapts `SubscriptionTableData` to it.
+- Slot map keyed by `(Layer, Lod, RowId)`; physical row keys locate transport changes only, never replace semantic identity. Unsafe physical keys (magnitude ≥ 2⁵³) fail explicitly. A filter swap diffs old and new snapshots by semantic identity and cell values, producing only the required dirty ranges.
+- `DeltaSource.start(onUpdate, onError)` delivers typed column-major `snapshot` or `delta` updates and closes idempotently. Deltas remove pre-shift keys, remap surviving physical keys simultaneously, then add/modify post-shift keys. `transport/jsapi/` adapts `SubscriptionTableData` without exposing native API objects to the model.
+- PR 2 live testing found that public JS API updates discard native shift ranges. The accepted MVP workaround reconciles the complete row-key index on every update: O(total subscribed rows), but no unchanged-cell reads or table resends. A native shift-aware transport (PR 47, or an upstream JS API enhancement) must remove this scan before claiming delta-only end-to-end performance. Arena-only benchmarks do not measure this cost.
 - Exported tables live in a figure-owned `LivenessScope`; `Figure.close()` releases this figure's ownership. Composed/imported values retain independent source references. Client disconnect must not close a figure shared with another client.
-- Arena: one storage buffer per slot, grown by doubling; `writeBuffer` per contiguous range; removed → `NaN` tombstone + free list. P: slabs, compaction at 25% free, `shifted` ranges.
+- Arena: typed column buffers grown by doubling; active-bit tombstones + free list; exact dirty ranges and affected groups. PR 3 binds GPU buffers and issues `writeBuffer` per contiguous range. P: slabs and compaction at 25% free.
 - Per-group draw index rebuilt only for groups touched by a delta; tail append is O(1). P: GPU radix sort when `Ord` is set.
 - Per-group buffer: color, symbol, width, dash, opacity, visibility, z, pane, `x_axis`, `y_axis` indexes, scale-mode origin. 64 bytes per group, indexed by the figure-wide palette slot of the group value `Id`. Axis transforms live in a storage buffer indexed by axis id; pane rects in another.
 - Category position buffer per axis; order recomputed from `keys.Order` on tick.
@@ -483,11 +484,15 @@ PR 1 exceeded that estimate: ~2,200 handwritten Python lines including tests and
 generation tooling, plus generated constructors/contracts/goldens and docs. Its
 complete foundation scope is retained as requested; later estimates remain targets,
 not measured results.
+PR 2 also exceeded the estimate: ~2,700 handwritten JS/TS lines including tests,
+plus packaging/configuration, generated contracts, and docs. This includes
+ownership/error paths, the native iterator regression, and row-shift reconciliation;
+it contains no renderer.
 
 | #   | Tier | PR                                  | Contents                                                                                                                                                                                                                             | ~Lines |
 | --- | ---- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
 | 1   | M    | Python foundation                   | Python 3.10+ package, fetch-only registration, spec v1 + generated JSON Schema/TS, recursive composition and `update_*`, `from_spec`, two-table engine pipeline, converters, tests and CI; no renderer yet                              | 2,200 handwritten Python + generated assets/docs |
-| 2   | M    | JS model                            | Plugin, `DeltaSource` (typed arrays + int64 row ids) + JS API adapter, `SonarModel`, `MarkArena`, `keys` slot maps, delta tests                                                                                                      | 800    |
+| 2   | M    | JS model                            | Model-only plugin, widget bootstrap, typed `DeltaSource` + JS API reconciliation, `SonarModel`, `MarkArena`, dictionary/palette slots, conformance/lifecycle tests and arena benchmarks                                                                                                      | 2,700 handwritten JS/TS + packaging/generated assets/docs |
 | 3   | M    | Renderer core                       | `Backend`, page-level `GPUDevice`, DOM-free renderer, line/point pipelines, DOM axes (time/linear/log/category), `SonarTheme`, `dh.i18n` formats, wheel zoom/pan, errors                                                             | 800    |
 | 4   | M    | Benchmark harness                   | `server.py`, Playwright driver, metrics, HUD, CI gate                                                                                                                                                                                | 500    |
 | 5   | M    | Marks                               | bar (barmode, categories), area, rect/heatmap, ohlc/candlestick, rule; histogram/heatmap transforms; line shapes                                                                                                                     | 800    |
@@ -557,9 +562,9 @@ not measured results.
 - [x] (PR 1) `sn.from_spec(f.spec, f.tables)` preserves the spec and table rows; `f.spec` validates against the JSON Schema; implemented creation-time errors raise coded `ValueError`. Visual equivalence requires the later renderer.
 - [x] (PR 1) pandas DataFrame, pyarrow Table, dict/list and equivalent engine inputs produce consistent spec/table outputs; NumPy and Arrow-conversion protocol inputs work; a `PartitionedTable` by `Sym` produces one group per constituent.
 - [x] (PR 1) `(a + b) / c` produces one spec with two panes and three layers and reuses the source tables.
-- [ ] (PR 2) `MarkArena` applies added/modified/removed; 10k-row batches apply under 50 ms in a jest benchmark; row keys near 2⁵³ fail loudly.
-- [ ] (PR 2) A sorted ticking source keeps selection and arena slots stable through re-keying; a filter swap re-uploads only rows whose `RowId` changed.
-- [ ] (PR 2) `transport/jsapi/` passes the same `DeltaSource` conformance suite the Flight transport (PR 47) must pass.
+- [x] (PR 2) `MarkArena` applies added/modified/removed and simultaneous shifts; complete 10k-row add/modify/remove batches plus dirty-range output apply under 50 ms each in Jest benchmarks. Physical keys at magnitude 2⁵³ or above fail loudly; semantic int64 ids remain exact.
+- [x] (PR 2) A real sorted ticking source keeps arena slots (future selection handles) stable through modifications, insertion-induced native shifts, and removal. A real filtered-source swap retains unchanged slots and produces zero unchanged channel writes. Selection UI and GPU uploads remain PRs 7/8 and 3.
+- [x] (PR 2) `transport/jsapi/` passes the reusable `DeltaSource` conformance suite, including shift-only updates; the Flight transport (PR 47) must run the same suite. This does not claim that Flight is implemented.
 - [ ] (PR 3) 200 groups × 50k points at 60 fps while ticking 10k rows/s; `--sn-grid-color` change recolors next frame; labels use the user's timezone.
 - [ ] (PR 3) Browser without WebGPU shows `WEBGPU_UNAVAILABLE`.
 - [ ] (PR 3) Two figures on one page share one `GPUDevice`; the renderer module imports nothing from `window` or `document` (lint rule).

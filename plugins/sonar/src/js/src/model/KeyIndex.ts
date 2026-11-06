@@ -1,0 +1,174 @@
+import { getOrThrow } from '@deephaven/utils';
+import {
+  column,
+  validateBatch,
+  type RowBatch,
+  type TableUpdate,
+} from '../transport/DeltaSource';
+import { remapRows } from './remapRows';
+
+/** One active group/category descriptor; raw encoded keys retain typed values. */
+export interface KeyEntry {
+  readonly kind: number;
+  readonly layer: number;
+  readonly axis: string;
+  readonly id: bigint;
+  readonly key: string;
+  readonly label: string;
+  readonly order: bigint;
+  readonly by: readonly (string | null)[];
+}
+
+/** Decode a dictionary row, rejecting invalid metadata rather than hiding it. */
+function entry(batch: RowBatch, index: number): KeyEntry {
+  const kind = column(batch, 'Kind')[index];
+  const layer = column(batch, 'Layer')[index];
+  const axis = column(batch, 'Axis')[index];
+  const id = column(batch, 'Id')[index];
+  const key = column(batch, 'Key')[index];
+  const label = column(batch, 'Label')[index];
+  const order = column(batch, 'Order')[index];
+  if (
+    (kind !== 0 && kind !== 1) ||
+    typeof layer !== 'number' ||
+    layer < 0 ||
+    typeof axis !== 'string' ||
+    typeof id !== 'bigint' ||
+    id === BigInt('-9223372036854775808') ||
+    typeof key !== 'string' ||
+    typeof label !== 'string' ||
+    typeof order !== 'bigint'
+  ) {
+    throw new Error('INVALID_KEY_ROW: malformed group or category descriptor');
+  }
+  const by: (string | null)[] = [];
+  for (let i = 0; batch.columns.has(`B${i}`); i += 1) {
+    const value = column(batch, `B${i}`)[index];
+    if (value !== null && typeof value !== 'string') {
+      throw new Error(
+        'INVALID_KEY_ROW: by display values must be strings or null'
+      );
+    }
+    by.push(value);
+  }
+  return { kind, layer, axis, id, key, label, order, by };
+}
+
+/** Address one layer/axis descriptor independently of physical dictionary row keys. */
+function identity(value: KeyEntry): string {
+  return `${value.kind}/${value.layer}/${JSON.stringify(value.axis)}/${
+    value.id
+  }`;
+}
+
+/** Maintain constant-time descriptor lookups and stable, cross-layer palette slots. */
+export class KeyIndex {
+  private readonly rows = new Map<number, KeyEntry>();
+
+  private readonly entries = new Map<string, Map<number, KeyEntry>>();
+
+  private readonly encoded = new Map<bigint, string>();
+
+  private readonly palettes = new Map<bigint, number>();
+
+  private readonly categories = new Map<string, Map<bigint, number>>();
+
+  /** Count active dictionary rows, not historical palette assignments. */
+  get size(): number {
+    return this.rows.size;
+  }
+
+  /** Look up an active trace descriptor in constant time. */
+  group(layer: number, id: bigint): KeyEntry | undefined {
+    return this.entries.get(`0/${layer}/""/${id}`)?.values().next().value;
+  }
+
+  /** Look up an active category descriptor on a particular named axis. */
+  category(layer: number, axis: string, id: bigint): KeyEntry | undefined {
+    return this.entries
+      .get(`1/${layer}/${JSON.stringify(axis)}/${id}`)
+      ?.values()
+      .next().value;
+  }
+
+  /** Keep a group's palette assignment through removal, filtering, and reappearance. */
+  paletteSlot(id: bigint): number | undefined {
+    return this.palettes.get(id);
+  }
+
+  /** Keep dense category addresses stable while display order changes independently. */
+  categorySlot(layer: number, axis: string, id: bigint): number | undefined {
+    return this.categories.get(`${layer}/${JSON.stringify(axis)}`)?.get(id);
+  }
+
+  /** Apply only changed dictionary rows while retaining historical slot assignments. */
+  apply(update: TableUpdate): void {
+    const batches =
+      update.type === 'snapshot'
+        ? [update.rows]
+        : [update.added, update.modified];
+    const incoming = new Map<number, KeyEntry>();
+    const hashes = new Map<bigint, string>();
+    for (const batch of batches) {
+      validateBatch(batch);
+      for (let i = 0; i < batch.rowKeys.length; i += 1) {
+        const value = entry(batch, i);
+        const previous = hashes.get(value.id) ?? this.encoded.get(value.id);
+        if (previous !== undefined && previous !== value.key) {
+          throw new Error(`GROUP_HASH_COLLISION: ${value.id}`);
+        }
+        hashes.set(value.id, value.key);
+        incoming.set(batch.rowKeys[i], value);
+      }
+    }
+    const removed =
+      update.type === 'snapshot' ? [...this.rows.keys()] : update.removed;
+    for (const key of removed) this.remove(key);
+    if (update.type === 'delta' && update.shifted !== undefined) {
+      for (const key of update.shifted.previous) {
+        const value = this.rows.get(key);
+        if (value !== undefined) {
+          getOrThrow(this.entries, identity(value)).delete(key);
+        }
+      }
+      for (const [key, value] of remapRows(this.rows, update.shifted)) {
+        getOrThrow(this.entries, identity(value)).set(key, value);
+      }
+    }
+    for (const [key, value] of incoming) {
+      this.remove(key);
+      this.encoded.set(value.id, value.key);
+      if (value.kind === 0 && !this.palettes.has(value.id)) {
+        this.palettes.set(value.id, this.palettes.size);
+      }
+      if (value.kind === 1) {
+        const axis = `${value.layer}/${JSON.stringify(value.axis)}`;
+        let slots = this.categories.get(axis);
+        if (slots === undefined) {
+          slots = new Map();
+          this.categories.set(axis, slots);
+        }
+        if (!slots.has(value.id)) slots.set(value.id, slots.size);
+      }
+      const id = identity(value);
+      let owners = this.entries.get(id);
+      if (owners === undefined) {
+        owners = new Map();
+        this.entries.set(id, owners);
+      }
+      owners.set(key, value);
+      this.rows.set(key, value);
+    }
+  }
+
+  /** Remove one physical owner without dropping another copy of the same descriptor. */
+  private remove(key: number): void {
+    const value = this.rows.get(key);
+    if (value === undefined) return;
+    const id = identity(value);
+    const owners = getOrThrow(this.entries, id);
+    owners.delete(key);
+    if (owners.size === 0) this.entries.delete(id);
+    this.rows.delete(key);
+  }
+}

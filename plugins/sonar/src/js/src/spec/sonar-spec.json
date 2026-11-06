@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deephaven.io/sonar/sonar-spec.v1.json",
+  "$ref": "#/$defs/Spec",
+  "$defs": {
+    "Axis": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "auto",
+            "linear",
+            "log",
+            "time",
+            "category"
+          ]
+        },
+        "side": {
+          "anyOf": [
+            {
+              "enum": [
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "type",
+        "side",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "Channel": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "f64",
+            "i64",
+            "cat"
+          ]
+        },
+        "dtype": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "column",
+        "slot",
+        "type",
+        "dtype"
+      ],
+      "additionalProperties": false
+    },
+    "Layer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "mark": {
+          "type": "string"
+        },
+        "channels": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Channel"
+          }
+        },
+        "by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "by_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "x_axis": {
+          "type": "string"
+        },
+        "y_axis": {
+          "type": "string"
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "id",
+        "mark",
+        "channels",
+        "by",
+        "by_types",
+        "x_axis",
+        "y_axis",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "Pane": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "axes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Axis"
+          }
+        },
+        "coords": {
+          "type": "string"
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "id",
+        "layers",
+        "axes",
+        "coords",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "Layout": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "pane",
+            "vstack",
+            "hstack",
+            "overlay"
+          ]
+        },
+        "pane": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Layout"
+          }
+        },
+        "weights": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "share_x": {
+          "type": "boolean"
+        },
+        "share_y": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "pane",
+        "children",
+        "weights",
+        "share_x",
+        "share_y"
+      ],
+      "additionalProperties": false
+    },
+    "Spec": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "enum": [
+            1
+          ]
+        },
+        "layout": {
+          "$ref": "#/$defs/Layout"
+        },
+        "panes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Pane"
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Layer"
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "layout",
+        "panes",
+        "layers",
+        "options",
+        "levels"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

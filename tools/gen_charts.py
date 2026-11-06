@@ -207,6 +207,8 @@ def main() -> None:
         PACKAGE / "_charts.py": constructors(),
         PACKAGE / "schema/sonar-spec.v1.json": schema,
         PACKAGE / "schema/sonar-spec.v1.ts": ts,
+        ROOT / "plugins/sonar/src/js/src/spec/sonar-spec.json": schema,
+        ROOT / "plugins/sonar/src/js/src/spec/sonar-spec.ts": ts,
     }
     stale = []
     for path, content in outputs.items():

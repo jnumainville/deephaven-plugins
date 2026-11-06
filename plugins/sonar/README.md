@@ -1,10 +1,10 @@
 # Sonar
 
-Deephaven-native plotting foundation. This package constructs versioned figure
-specifications and two ticking transport tables. **It does not render charts yet.**
-Requires Python 3.10 or newer.
-The JavaScript model and WebGPU renderer are subsequent PRs in the
-[Sonar plan](../../plans/sonar.md).
+Deephaven-native plotting foundation. Python constructs versioned figure
+specifications and two ticking transport tables; the JavaScript plugin ingests
+their deltas into a DOM-free model. **It does not render charts yet.** The widget
+shows model readiness, not a plot. Requires Python 3.10 or newer.
+The WebGPU renderer is PR 3 in the [Sonar plan](../../plans/sonar.md).
 
 ```python
 from deephaven import time_table
@@ -75,7 +75,9 @@ per-layer client subscription, or per-row Python callback is used.
   An engine-side distinct-tuple collision guard fails explicitly with
   `GROUP_HASH_COLLISION`; repeated occurrences of one tuple are not collisions.
   Group ids are shared across layers for identical typed value tuples.
-- Row identity is `(Layer, RowIdHi, RowIdLo)`. Default ids are engine-assigned
+- Base logical identity is `(Layer, RowIdHi, RowIdLo)`; transport/arena identity
+  also includes `Lod`, so the same logical row can appear at multiple levels.
+  Default ids are engine-assigned
   monotonic longs, stored by `update` without column/position dependencies.
   They move with shifted rows and survive modifications. Removal/reinsertion
   creates a new identity, including sort operations that express a move as
@@ -91,9 +93,50 @@ per-layer client subscription, or per-row Python callback is used.
   Numeric nulls become NaN. Category null is a dictionary value, not `"null"`.
 - Only raw level zero is generated now. Supplied additional LOD rows/spec levels
   roundtrip through `from_spec` without extra exported tables.
-- Registration exports one spec and exactly two table references using a
-  fetch-only Python object type. No JS plugin is registered until JS assets
-  exist. The later message stream preserves this spec/table contract.
+- The widget stream pushes one initial `FIGURE` message containing `spec` and
+  `tables: {"marks": 0, "keys": 1}`, with exactly two native table references.
+  No retrieval command or per-layer round trip is needed. The wheel registers
+  the JS plugin with the host.
+
+## JavaScript model
+
+The [JS source](src/js/src/) separates transport, storage, and the widget UI:
+
+- `transport/DeltaSource.ts`: column-major snapshots and deltas. Removals use
+  pre-shift physical keys; simultaneous surviving-row shifts precede additions
+  and modifications, which use post-shift keys.
+- `transport/jsapi/`: one borrowed-table subscription per source. Only changed
+  cells are copied into typed arrays. Long hashes remain `BigInt64Array`;
+  split integer/time words remain `Int32Array`. Unsafe physical keys
+  (magnitude at least 2^53) fail explicitly.
+- `model/MarkArena.ts`: semantic identity to stable slot, geometric buffer
+  growth, recycled tombstones, source-ordered group membership, and exact dirty
+  column/active ranges. Snapshot replacement diffs values as well as identities:
+  unchanged cells produce no channel writes.
+- `model/KeyIndex.ts`: constant-time active group/category lookup, cross-layer
+  group palettes, persistent category slots, and encoded-key collision checks.
+- `model/SonarModel.ts`: owns fetched tables, sources, and the widget. Readiness
+  waits for both initial snapshots. Disposal closes only client-owned resources.
+- `SonarView.tsx`: loading, explicit errors, and model-ready status; no renderer.
+
+Steady state uses one widget stream and two table subscriptions regardless of
+layer, group, or level count. `replaceMarks` allows one pending filtered source;
+the old marks subscription stays live until its replacement snapshot arrives,
+then closes. A swap can therefore briefly have three subscriptions total.
+The caller still owns a replacement source's borrowed table.
+
+**JS API performance limitation:** its public subscription events omit native
+row-shift ranges. The MVP adapter scans the complete row-key index on every
+update and matches surviving rows in order to recover those shifts. This is
+O(total subscribed rows), even for a small delta; it does not read unchanged
+cells or resend table data. Native shift-aware transport can supply the same
+normalized delta contract without that scan. Do not treat the arena benchmark
+as evidence of end-to-end ingestion performance.
+
+Disconnects are terminal with an explicit reopen instruction; automatic
+reconnection is not implemented. Client commands and live spec patches are
+explicitly rejected. Rendering, GPU writes, interaction/selection UI, palettes
+on screen, and generated LOD remain later PRs.
 
 ## Development
 
@@ -102,12 +145,23 @@ From the activated repository environment:
 ```sh
 python tools/gen_charts.py
 python tools/gen_charts.py --check
+python tools/plugin_builder.py --js --install sonar
+npm run test:unit -- --testPathPattern="plugins/sonar" --runInBand
+npm run build --workspace=@deephaven/js-plugin-sonar
 cd plugins/sonar
-tox -e py3.12
+tox -e py3.10,py3.12
 ```
+
+Use `--reinstall` instead of `--install` after the first installation.
 
 Tests use a local embedded engine (no listening server), cover real ticking
 updates and golden schemas for every shortcut. Tox also runs strict mypy and
 the plugin's ruff limits. The generator and tests enforce the 400-line
 handwritten-module limit; generated files are exempt. Every function, including
 private helpers and tests, has a concise purpose docstring enforced by an AST test.
+
+JS tests run the model without DOM/GPU state, consume the Python golden specs,
+and share a transport-conformance suite with future adapters. Built-in arena
+benchmarks gate complete 10,000-row add/modify/remove batches at 50 ms each,
+including dirty-range output. These measure storage work, not JS API copying,
+row-key reconciliation, network throughput, rendering, or frame rate.

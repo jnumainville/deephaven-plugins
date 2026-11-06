@@ -49,11 +49,16 @@ The plan describes long-term intent, not proof that a feature exists today.
 
 - Keep client subscriptions bounded per figure: one widget stream and exactly
   two subscribed data tables, `marks` and `keys`. The planned input `state` table
-  is separate. PR 1 is fetch-only; the widget stream arrives later.
+  is separate. PR 2 pushes the initial spec and two references over the widget
+  stream. A filtered-source swap may briefly retain old and new marks handles
+  until the replacement snapshot arrives; steady-state subscriptions remain two.
 - Never introduce one client subscription per layer, trace, pane, group, or LOD.
   Internal engine tables may be numerous; merge at the transport boundary.
 - Optimize for ticking deltas, stable semantic row identities, and incremental
   updates, not repeated figure reconstruction or full-table resends.
+  The MVP JS API adapter must reconcile all physical row keys because its public
+  events omit native shifts. Preserve correctness and disclose that O(n) scan;
+  do not call it delta-only ingestion or hide it behind arena-only benchmarks.
 - Keep per-tick data work inside the Deephaven engine, not Python row callbacks
   or Python table listeners. Minimize control-message round trips.
 - Keep trace/group metadata efficiently addressable. Preserve typed tuple keys,

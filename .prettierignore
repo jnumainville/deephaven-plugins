@@ -2,3 +2,6 @@
 plugins/json/test/*.json
 /.nx/cache
 /.nx/workspace-data
+# Generated from Python dataclasses; verified by tools/gen_charts.py --check.
+plugins/sonar/src/js/src/spec/sonar-spec.ts
+plugins/sonar/src/js/src/spec/sonar-spec.json

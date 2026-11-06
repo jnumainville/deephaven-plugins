@@ -1,0 +1,340 @@
+import type { dh } from '@deephaven/jsapi-types';
+import { assertNotNull } from '@deephaven/utils';
+import type { Spec } from '../spec/sonar-spec';
+import { validateSpec } from '../spec/validateSpec';
+import type { DeltaSource, TableUpdate } from '../transport/DeltaSource';
+import { JsApiDeltaSource } from '../transport/jsapi/JsApiDeltaSource';
+import type {
+  JsApiEvents,
+  TableHandle,
+  WidgetHandle,
+} from '../transport/jsapi/JsApiEvents';
+import { KeyIndex } from './KeyIndex';
+import { MarkArena } from './MarkArena';
+
+type SourceFactory = (table: TableHandle) => DeltaSource;
+
+/** Observable loading/failure state; data itself stays in column-major model storage. */
+export interface ModelState {
+  readonly status: 'loading' | 'ready' | 'error' | 'closed';
+  readonly rows: number;
+  readonly keys: number;
+  readonly error?: Error;
+}
+
+/** Read the initial figure envelope without trusting arbitrary JSON or export indexes. */
+function envelope(value: unknown): { spec: Spec; marks: number; keys: number } {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('type' in value) ||
+    value.type !== 'FIGURE' ||
+    !('spec' in value) ||
+    !('tables' in value) ||
+    typeof value.tables !== 'object' ||
+    value.tables === null ||
+    !('marks' in value.tables) ||
+    !('keys' in value.tables)
+  ) {
+    throw new Error(
+      'INVALID_MESSAGE: expected a FIGURE with marks and keys references'
+    );
+  }
+  const { marks, keys } = value.tables;
+  if (
+    !Number.isInteger(marks) ||
+    !Number.isInteger(keys) ||
+    typeof marks !== 'number' ||
+    typeof keys !== 'number' ||
+    marks < 0 ||
+    keys < 0 ||
+    marks === keys
+  ) {
+    throw new Error('INVALID_MESSAGE: invalid table reference indexes');
+  }
+  return { spec: validateSpec(value.spec), marks, keys };
+}
+
+/** Narrow exported values structurally rather than relying on cross-bundle constructors. */
+function isTable(value: unknown): value is TableHandle {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'columns' in value &&
+    Array.isArray(value.columns) &&
+    'subscribe' in value &&
+    typeof value.subscribe === 'function' &&
+    'close' in value &&
+    typeof value.close === 'function' &&
+    'addEventListener' in value &&
+    typeof value.addEventListener === 'function'
+  );
+}
+
+/** Own exactly two active data sources and one widget stream, with no DOM dependency. */
+export class SonarModel {
+  spec?: Spec;
+
+  arena?: MarkArena;
+
+  readonly keys = new KeyIndex();
+
+  private readonly listeners = new Set<(state: ModelState) => void>();
+
+  private readonly tables = new Set<TableHandle>();
+
+  private readonly sources = new Map<'marks' | 'keys', DeltaSource>();
+
+  private readonly cleanup: (() => void)[] = [];
+
+  private readonly loaded = new Set<string>();
+
+  private pending?: { source: DeltaSource; reject: (error: Error) => void };
+
+  private state: ModelState = { status: 'loading', rows: 0, keys: 0 };
+
+  private started = false;
+
+  private disposed = false;
+
+  private readonly makeSource: SourceFactory;
+
+  /** Take ownership of the fetched widget; allow transport injection for conformance tests. */
+  constructor(
+    private readonly api: JsApiEvents,
+    private readonly widget: WidgetHandle,
+    makeSource?: SourceFactory
+  ) {
+    this.makeSource = makeSource ?? (table => new JsApiDeltaSource(api, table));
+  }
+
+  /** Subscribe to status/data notifications; returns explicit listener cleanup. */
+  subscribe(listener: (state: ModelState) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Return current status without copying or exposing mutable model storage. */
+  getState(): ModelState {
+    return this.state;
+  }
+
+  /** Validate and fetch both exports once, then start the two subscriptions. */
+  async start(): Promise<void> {
+    if (this.started || this.disposed) {
+      throw new Error('MODEL_LIFECYCLE: already started or closed');
+    }
+    this.started = true;
+    const exports = this.widget.exportedObjects;
+    const fetching = new Set<number>();
+    try {
+      const message = envelope(JSON.parse(this.widget.getDataAsString()));
+      if (
+        exports.length !== 2 ||
+        message.marks >= 2 ||
+        message.keys >= 2 ||
+        exports.some(reference => reference.type !== 'Table')
+      ) {
+        throw new Error('INVALID_MESSAGE: expected exactly two Table exports');
+      }
+      this.spec = message.spec;
+      this.arena = new MarkArena(message.spec);
+      this.cleanup.push(
+        this.widget.addEventListener(this.api.Widget.EVENT_CLOSE, () =>
+          this.fail(new Error('WIDGET_CLOSED: server closed the Sonar stream'))
+        ),
+        this.widget.addEventListener<dh.WidgetMessageDetails>(
+          this.api.Widget.EVENT_MESSAGE,
+          ({ detail }) => {
+            detail.exportedObjects.forEach(reference => reference.close());
+            this.fail(
+              new Error(
+                'UNSUPPORTED_MESSAGE: live spec changes are not implemented yet'
+              )
+            );
+          }
+        )
+      );
+      /** Fetch one owned table and retire late arrivals after model disposal. */
+      const fetchTable = async (index: number): Promise<TableHandle> => {
+        fetching.add(index);
+        const table: unknown = await exports[index].fetch();
+        if (!isTable(table)) {
+          if (
+            typeof table === 'object' &&
+            table !== null &&
+            'close' in table &&
+            typeof table.close === 'function'
+          ) {
+            table.close();
+          }
+          throw new Error('INVALID_TABLE_EXPORT: expected a JS API Table');
+        }
+
+        if (this.disposed) {
+          table.close();
+          throw new Error('MODEL_CLOSED: table arrived after close');
+        }
+        this.tables.add(table);
+        return table;
+      };
+      const [marks, keys] = await Promise.all([
+        fetchTable(message.marks),
+        fetchTable(message.keys),
+      ]);
+      if (this.disposed) throw new Error('MODEL_CLOSED: closed while fetching');
+      this.attach('keys', this.makeSource(keys));
+      if (this.disposed) {
+        throw (
+          this.state.error ??
+          new Error('MODEL_CLOSED: closed during initialization')
+        );
+      }
+      this.attach('marks', this.makeSource(marks));
+      if (this.disposed) {
+        throw (
+          this.state.error ??
+          new Error('MODEL_CLOSED: closed during initialization')
+        );
+      }
+    } catch (error) {
+      exports.forEach((reference, index) => {
+        if (!fetching.has(index)) reference.close();
+      });
+      const failure = error instanceof Error ? error : new Error(String(error));
+      this.fail(failure);
+      throw failure;
+    }
+  }
+
+  /** Replace the marks source only after its first snapshot, diffing unchanged rows. */
+  replaceMarks(source: DeltaSource): Promise<void> {
+    if (this.disposed || !this.loaded.has('marks')) {
+      source.close();
+      return Promise.reject(new Error('MODEL_LIFECYCLE: marks are not ready'));
+    }
+    if (this.pending !== undefined) {
+      source.close();
+      return Promise.reject(
+        new Error('MODEL_LIFECYCLE: a marks replacement is pending')
+      );
+    }
+    return new Promise((resolve, reject) => {
+      this.pending = { source, reject };
+      let installed = false;
+      /** Keep the active source on pre-install failure; installed failures are terminal. */
+      const fail = (error: Error): void => {
+        if (installed) this.fail(error);
+        else {
+          source.close();
+          this.pending = undefined;
+          reject(error);
+        }
+      };
+      try {
+        source.start(update => {
+          try {
+            if (this.disposed) return;
+            if (!installed && update.type !== 'snapshot') {
+              throw new Error(
+                'INVALID_DELTA_ORDER: replacement must start with a snapshot'
+              );
+            }
+            this.apply('marks', update);
+            if (this.disposed) return;
+            if (!installed) {
+              this.sources.get('marks')?.close();
+              this.sources.set('marks', source);
+              this.pending = undefined;
+              installed = true;
+              resolve();
+            }
+          } catch (error) {
+            fail(error instanceof Error ? error : new Error(String(error)));
+          }
+        }, fail);
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  /** Close listeners, pending swaps, subscriptions, tables, then the widget, exactly once. */
+  close(): void {
+    if (this.disposed) {
+      this.listeners.clear();
+      return;
+    }
+    this.dispose();
+    this.publish({
+      status: 'closed',
+      rows: this.arena?.size ?? 0,
+      keys: this.keys.size,
+    });
+    this.listeners.clear();
+  }
+
+  /** Attach one source and require its first update to be a snapshot. */
+  private attach(name: 'marks' | 'keys', source: DeltaSource): void {
+    this.sources.set(name, source);
+    source.start(
+      update => {
+        if (this.disposed) return;
+        if (!this.loaded.has(name) && update.type !== 'snapshot') {
+          throw new Error(
+            'INVALID_DELTA_ORDER: source must start with a snapshot'
+          );
+        }
+        this.apply(name, update);
+      },
+      error => this.fail(error)
+    );
+  }
+
+  /** Apply a transport update and notify consumers once for the completed batch. */
+  private apply(name: 'marks' | 'keys', update: TableUpdate): void {
+    assertNotNull(this.arena, 'MODEL_LIFECYCLE: arena not initialized');
+    if (name === 'marks') this.arena.apply(update);
+    else this.keys.apply(update);
+    this.loaded.add(name);
+    this.publish({
+      status: this.loaded.size === 2 ? 'ready' : 'loading',
+      rows: this.arena.size,
+      keys: this.keys.size,
+    });
+  }
+
+  /** Surface a terminal failure while releasing all connection-owned resources. */
+  private fail(error: Error): void {
+    if (this.disposed) return;
+    this.dispose();
+    this.publish({
+      status: 'error',
+      rows: this.arena?.size ?? 0,
+      keys: this.keys.size,
+      error,
+    });
+  }
+
+  /** Tear down transport ownership without closing the server's shared Python figure. */
+  private dispose(): void {
+    this.disposed = true;
+    this.cleanup.forEach(remove => remove());
+    this.cleanup.length = 0;
+    this.pending?.source.close();
+    this.pending?.reject(new Error('MODEL_CLOSED: replacement cancelled'));
+    this.pending = undefined;
+    this.sources.forEach(source => source.close());
+    this.sources.clear();
+    this.tables.forEach(table => table.close());
+    this.tables.clear();
+    this.widget.close();
+  }
+
+  /** Publish one state transition to all registered model consumers. */
+  private publish(state: ModelState): void {
+    this.state = state;
+    this.listeners.forEach(listener => listener(state));
+  }
+}

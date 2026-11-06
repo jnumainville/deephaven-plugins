@@ -246,14 +246,32 @@ class FoundationTest(unittest.TestCase):
         figure = sn.line(fixture(), "X", "Y")
         composed = figure + figure
         restored = sn.from_spec(figure.spec, figure.tables)
-        exporter = Mock()
-        exporter.reference.side_effect = [Mock(index=0), Mock(index=1)]
-        payload = json.loads(FigureType().to_bytes(exporter, figure))
+        connection = Mock()
+        stream = FigureType().create_client_connection(figure, connection)
+        raw, references = connection.on_data.call_args.args
+        payload = json.loads(raw)
         self.assertEqual({"marks": 0, "keys": 1}, payload["tables"])
-        self.assertEqual(2, exporter.reference.call_count)
+        self.assertEqual("FIGURE", payload["type"])
+        self.assertEqual([figure.tables["marks"], figure.tables["keys"]], references)
+        connection.on_data.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "UNSUPPORTED_MESSAGE"):
+            stream.on_data(b"{}", [])
+        stream.on_close()
+        stream.on_close()
+        self.assertEqual(4, figure.tables["marks"].size)
+        with self.assertRaisesRegex(ValueError, "CONNECTION_CLOSED"):
+            stream.on_data(b"{}", [])
         callback = Mock()
-        SonarRegistration.register_into(callback)
-        callback.register.assert_called_once_with(FigureType)
+        with (
+            patch(
+                "deephaven.plot.sonar._register.DheSafeCallbackWrapper",
+                return_value=callback,
+            ),
+            patch("deephaven.plot.sonar._register.create_js_plugin") as create_plugin,
+        ):
+            SonarRegistration.register_into(callback)
+        self.assertEqual(2, callback.register.call_count)
+        create_plugin.assert_called_once_with("deephaven.plot.sonar", "_js")
         figure.close()
         figure.close()
         self.assertEqual(8, composed.tables["marks"].size)

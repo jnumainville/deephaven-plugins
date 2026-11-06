@@ -1,6 +1,11 @@
 {
   "plugins": [
     {
+      "name": "sonar",
+      "version": "0.0.1",
+      "main": "src/js/dist/bundle/index.js"
+    },
+    {
       "name": "ag-grid",
       "version": "0.0.0",
       "main": "src/js/dist/bundle/index.js"

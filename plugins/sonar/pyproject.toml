@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=61", "wheel", "deephaven-plugin-packaging"]
 build-backend = "setuptools.build_meta"
 
 [tool.mypy]
@@ -21,6 +21,11 @@ follow_imports = "skip"
 [[tool.mypy.overrides]]
 module = ["deephaven.plugin", "deephaven.plugin.*"]
 follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["deephaven.plugin.utilities"]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.ruff]
 extend = "../../ruff.toml"
