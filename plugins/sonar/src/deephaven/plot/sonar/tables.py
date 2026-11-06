@@ -1,0 +1,205 @@
+"""Materialize exactly two exported tables using engine operations, never Python listeners."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from collections.abc import Mapping
+from typing import cast
+
+import jpy
+from deephaven.table import Table
+from deephaven.table_factory import merge
+from deephaven.update_graph import auto_locking_ctx
+
+from . import formulas as f
+from .sources import Source
+from .spec import Layer, Spec
+
+MARK_BASE = {
+    "Layer": "int",
+    "GroupId": "long",
+    "Lod": "int",
+    "RowIdHi": "int",
+    "RowIdLo": "int",
+}
+KEY_BASE = {
+    "Kind": "int",
+    "Layer": "int",
+    "Axis": "java.lang.String",
+    "Id": "long",
+    "Key": "java.lang.String",
+    "Label": "java.lang.String",
+    "Order": "long",
+}
+NULLS = {
+    "int": "NULL_INT",
+    "long": "NULL_LONG",
+    "double": "Double.NaN",
+    "java.lang.String": "(String)null",
+}
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """Carry one layer's projected marks and dictionaries before transport merging."""
+
+    layer: Layer
+    table: Table
+    keys: tuple[Table, ...]
+    categories: tuple[str, ...]
+    row_id: str
+
+
+def table_schema(table: Table) -> dict[str, str]:
+    """Describe engine columns using portable Java dtype names."""
+    return {name: str(col.data_type.j_name) for name, col in table.definition.items()}
+
+
+def required_schemas(spec: Spec) -> tuple[dict[str, str], dict[str, str]]:
+    """Compute the merged marks and keys schemas across all layers."""
+    marks, keys = dict(MARK_BASE), dict(KEY_BASE)
+    for layer in spec.layers:
+        for channel in layer.channels.values():
+            if channel.type == "i64":
+                marks.update({channel.slot + "Hi": "int", channel.slot + "Lo": "int"})
+            else:
+                marks[channel.slot] = "double" if channel.type == "f64" else "long"
+        keys.update({f"B{i}": "java.lang.String" for i in range(len(layer.by))})
+    return marks, keys
+
+
+def _align(table: Table, schema: Mapping[str, str]) -> Table:
+    """Pad unused slots with typed nulls and order transport columns."""
+    missing = [
+        f"{name}={NULLS[dtype]}"
+        for name, dtype in schema.items()
+        if name not in table.definition
+    ]
+    return cast(Table, table.update_view(missing).view(list(schema)))
+
+
+def _keys(
+    table: Table, columns: tuple[tuple[str, str], ...], layer: int, axis: str, kind: int
+) -> Table:
+    """Build a ticking group or category dictionary with stable encoded keys."""
+    distinct = (
+        table.select_distinct([name for name, _ in columns])
+        if columns
+        else table.head(1)
+    )
+    key = f.tuple_key(columns)
+    labels = [f"java.lang.String.valueOf({name})" for name, _ in columns]
+    label = ' + " / " + '.join(labels) if labels else '""'
+    values = (
+        [
+            f"B{i}=isNull({name}) ? (String)null : java.lang.String.valueOf({name})"
+            for i, (name, _) in enumerate(columns)
+        ]
+        if kind == 0
+        else []
+    )
+    __sn_order = jpy.get_type("java.util.concurrent.atomic.AtomicLong")()
+    distinct = distinct.update("Order=__sn_order.getAndIncrement()")
+    return cast(
+        Table,
+        distinct.view(
+            [
+                f"Kind=(int){kind}",
+                f"Layer=(int){layer}",
+                f"Axis={f.literal(axis)}",
+                f"Key={key}",
+                f"Id={f.hash64('Key')}",
+                f"Label={label}",
+                "Order",
+                *values,
+            ]
+        ),
+    )
+
+
+def _prepare(layer: Layer, source: Source) -> Prepared:
+    """Project one source into collision-safe mark slots and dictionaries."""
+    prefix = "__sn_"
+    while any(name.startswith(prefix) for name in source.table.definition):
+        prefix += "_"
+    by = tuple((f"{prefix}b{i}", dtype) for i, dtype in enumerate(layer.by_types))
+    expressions = [f"{prefix}row={f.column(source.row_id)}"]
+    expressions += [
+        f"{name}={f.column(original)}" for (name, _), original in zip(by, layer.by)
+    ]
+    channel_names = {name: f"{prefix}v{i}" for i, name in enumerate(layer.channels)}
+    expressions += [
+        f"{channel_names[name]}={f.column(channel.column)}"
+        for name, channel in layer.channels.items()
+    ]
+    table = source.table.view(expressions)
+    keys = [_keys(table, by, layer.id, "", 0)]
+    table = table.update_view(f"{prefix}group={f.hash64(f.tuple_key(by))}")
+    categories = []
+    for name, channel in layer.channels.items():
+        col = channel_names[name]
+        if channel.type == "cat":
+            axis = {"x": layer.x_axis, "y": layer.y_axis}.get(name, f"@{name}")
+            keys.append(_keys(table, ((col, channel.dtype),), layer.id, axis, 1))
+            table = table.update_view(
+                f"{channel.slot}={f.hash64(f.tuple_key(((col, channel.dtype),)))}"
+            )
+            categories.append(channel.slot)
+        elif channel.type == "i64":
+            table = table.update_view(
+                f.i64_split(f.scalar(col, channel.dtype), channel.slot)
+            )
+        else:
+            table = table.update_view(f"{channel.slot}={f.as_double(col)}")
+    table = table.update_view(
+        [
+            f"Layer=(int){layer.id}",
+            f"GroupId={prefix}group",
+            "Lod=(int)0",
+            *f.i64_split(prefix + "row", "RowId"),
+        ]
+    )
+    return Prepared(layer, table, tuple(keys), tuple(categories), prefix + "row")
+
+
+def _collision_guard(keys: Table) -> Table:
+    """Reject distinct encoded keys sharing a transport hash."""
+    # Count distinct encoded tuples, not mark rows or repeated group rows.
+    tuples = keys.select_distinct(["Id", "Key"])
+    return cast(
+        Table,
+        tuples.count_by("__sn_count", by="Id")
+        .update(
+            f"__sn_checked={f.checked_id('Id', '__sn_count', 'GROUP_HASH_COLLISION')}"
+        )
+        .view(["Id", "__sn_checked"]),
+    )
+
+
+def build_tables(spec: Spec, sources: Mapping[int, Source]) -> dict[str, Table]:
+    """Build the merged transport boundary; all ticking work stays in the engine."""
+    with auto_locking_ctx(*(source.table for source in sources.values())):
+        prepared = [_prepare(layer, sources[layer.id]) for layer in spec.layers]
+        marks_schema, keys_schema = required_schemas(spec)
+        keys = merge([_align(key, keys_schema) for p in prepared for key in p.keys])
+        guard = _collision_guard(keys)
+        keys = (
+            keys.natural_join(guard, on="Id", joins="__sn_checked")
+            .update_view("Id=__sn_checked")
+            .view(list(keys_schema))
+        )
+        marks = []
+        for p in prepared:
+            table = (
+                p.table.natural_join(guard, on="GroupId=Id", joins="__sn_checked")
+                .update_view("GroupId=__sn_checked")
+                .drop_columns("__sn_checked")
+            )
+            for slot in p.categories:
+                table = (
+                    table.natural_join(guard, on=f"{slot}=Id", joins="__sn_checked")
+                    .update_view(f"{slot}=__sn_checked")
+                    .drop_columns("__sn_checked")
+                )
+            marks.append(_align(table, marks_schema))
+        return {"marks": cast(Table, merge(marks)), "keys": cast(Table, keys)}

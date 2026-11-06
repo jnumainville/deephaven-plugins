@@ -1,0 +1,92 @@
+{
+  "spec": {
+    "version": 1,
+    "layout": {
+      "kind": "pane",
+      "pane": "p0",
+      "children": [],
+      "weights": [],
+      "share_x": false,
+      "share_y": false
+    },
+    "panes": [
+      {
+        "id": "p0",
+        "layers": [
+          0
+        ],
+        "axes": {
+          "x": {
+            "type": "linear",
+            "side": null,
+            "options": {}
+          },
+          "y": {
+            "type": "linear",
+            "side": null,
+            "options": {}
+          }
+        },
+        "coords": "cartesian",
+        "options": {}
+      }
+    ],
+    "layers": [
+      {
+        "id": 0,
+        "mark": "area",
+        "channels": {
+          "x": {
+            "column": "X",
+            "slot": "I0",
+            "type": "i64",
+            "dtype": "long"
+          },
+          "y": {
+            "column": "Y",
+            "slot": "F0",
+            "type": "f64",
+            "dtype": "double"
+          }
+        },
+        "by": [
+          "Sym"
+        ],
+        "by_types": [
+          "java.lang.String"
+        ],
+        "x_axis": "x",
+        "y_axis": "y",
+        "options": {
+          "downsample": "m4"
+        }
+      }
+    ],
+    "options": {},
+    "levels": [
+      0
+    ]
+  },
+  "tables": {
+    "marks": {
+      "Layer": "int",
+      "GroupId": "long",
+      "Lod": "int",
+      "RowIdHi": "int",
+      "RowIdLo": "int",
+      "I0Hi": "int",
+      "I0Lo": "int",
+      "F0": "double"
+    },
+    "keys": {
+      "Kind": "int",
+      "Layer": "int",
+      "Axis": "java.lang.String",
+      "Id": "long",
+      "Key": "java.lang.String",
+      "Label": "java.lang.String",
+      "Order": "long",
+      "B0": "java.lang.String"
+    }
+  }
+}

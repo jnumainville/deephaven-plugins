@@ -18,6 +18,10 @@ runs:
             - plugins/plotly-express/**
             - .github/workflows/test-*.yml
             - sphinx_ext/*
+          sonar:
+            - plugins/sonar/**
+            - tools/gen_charts.py
+            - .github/workflows/test-*.yml
           matplotlib:
             - plugins/matplotlib/**
             - .github/workflows/test-*.yml

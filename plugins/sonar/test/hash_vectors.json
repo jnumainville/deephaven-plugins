@@ -1,0 +1,32 @@
+[
+  {
+    "value": null,
+    "encoded": "java.lang.String:N;",
+    "id": 1185491974418360109
+  },
+  {
+    "value": "",
+    "encoded": "java.lang.String:V0:;",
+    "id": 5063036172323206934
+  },
+  {
+    "value": "null",
+    "encoded": "java.lang.String:V4:null;",
+    "id": -979997737513470390
+  },
+  {
+    "value": "A",
+    "encoded": "java.lang.String:V1:A;",
+    "id": -7856697092373951714
+  },
+  {
+    "value": "a:b;V",
+    "encoded": "java.lang.String:V5:a:b;V;",
+    "id": -2180137383641087141
+  },
+  {
+    "value": "\ud83d\ude00",
+    "encoded": "java.lang.String:V2:\ud83d\ude00;",
+    "id": -3552208386580764597
+  }
+]

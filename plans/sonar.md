@@ -284,11 +284,11 @@ Per figure the server exports one spec and a fixed set of tables. Client connect
 
 | Table   | Tier | Columns                                                                                                                                                                                                             |
 | ------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `marks` | M    | `Layer` int (stable id), `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int, typed slots `V0..Vn` (`f64` double \| `i64` as `VkHi`/`VkLo` int \| `cat` long hash), `Facet` int (A), `Frame` int (A), `Ord` long (A) |
-| `keys`  | M    | `Kind` int (group \| category), `Layer` int, `Axis` string, `Id` long, `Label` string, `Order` long, the `by` columns, stat and `*_map` columns                                                                     |
+| `marks` | M    | `Layer` int (stable id), `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int, typed slots `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category hashes; `Facet` int (A), `Frame` int (A), `Ord` long (A) |
+| `keys`  | M    | `Kind` int (0 group \| 1 category), `Layer` int, `Axis` string, `Id` long, encoded `Key` string, `Label` string, `Order` long, normalized `B0…` string display columns; stat and `*_map` columns later |
 | `state` | A    | Input table: `Kind` int (selection \| drawing \| view \| visibility), `Session` string, `Name`, `Pane`, `Layer`, `RowId` long, `Points` double[], `Style` string, `XMin`/`XMax`/`YMin`/`YMax` double                |
 
-Spec (JSON, versioned): layout tree (vstack \| hstack \| pane, weights), per-pane named axes, layers (mark, channel → slot, style, pane, `x_axis`, `y_axis`, kind: data \| annotation), facets, coords, calendar breakpoints, LOD levels/timeframes, assets, link name, events.
+Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weights), per-pane named axes, layers (mark, channel → slot, style, pane, `x_axis`, `y_axis`, kind: data \| annotation), facets, coords, calendar breakpoints, LOD levels/timeframes, assets, link name, events. PR 1 preserves future feature metadata in JSON `options`; those features become structural fields only when implemented.
 
 - `marks` is the `merge` of every layer's rows, every LOD level, every facet and frame. Annotations are layers of kind `annotation` (marks `rule`, `rect`, `text`, `point`) and live in the same table.
 - Slots are typed. A per-figure allocator packs each layer's channels per type from zero, so `n` per type = the largest count any single layer needs, not the sum. A line + point + ohlc figure has one `i64` slot (x) and four `f64` slots.
@@ -296,8 +296,8 @@ Spec (JSON, versioned): layout tree (vstack \| hstack \| pane, weights), per-pan
 - `keys` is the `merge` of group rows (from `select_distinct(by)` per layer joined to stats) and category rows (from `select_distinct(axis_col)`).
 - Level, range and frame choice is one compound `where` on `marks`; changing it swaps the filtered handle under the single subscription.
 - `GroupId`, `cat` slots, and `keys.Id` are any long that is unique per value tuple and identical between `marks` and `keys`; the client only joins them. The Python producer uses 64-bit murmur3 over a length-prefixed encoding of the tuple (§ Implementation). The client assigns dense slots on first sight.
-- `RowId` identifies a source row for arena slots, selection, hover and diffing across filter swaps. The producer supplies it (`k` on add-only sources, a `__sn_id` column otherwise); row keys are the fallback when absent.
-- `Layer` ids are assigned at creation and never reused; spec patches that reorder or remove layers keep the exported tables.
+- `RowId` identifies a source row within its layer; the full identity is `(Layer, RowIdHi, RowIdLo)`. Default IDs are engine-assigned monotonic longs stored by `update` without column/position dependencies. They survive modifications and shifts, but remove/add creates a new identity, including sorting that represents moves this way. Supply `row_id="ExistingLong"` when identity must survive such upstream operations or reconstruction; it must remain unique and non-null.
+- `Layer` ids are local to a figure and stable under updates. Composition remaps collisions without mutating its operands. PR 1 re-materializes exports lazily after explicit spec assignment; incremental live spec patches arrive later.
 - Palette index is keyed by group value `Id` across layers: the same `Sym` is one color in every layer. Assignment persists for the figure lifetime and in panel state; new groups take the next free index.
 - All ranges in events, the link bus, `view_table()` and `state` are wall-clock; a figure with a calendar converts at its edge.
 - `i64` slots keep full precision in the shader. `f64` slots render at f32 (M) or double-float (P).
@@ -448,12 +448,13 @@ Code shape (Python):
 - Operators delegate: `__add__` → `layer`, `__truediv__` → `stack`, `__or__` → `beside`.
 - Golden tests: per chart function, input → expected spec JSON + `marks`/`keys` column schema under `test/golden/`.
 - ruff per-plugin config: `C901` ≤ 10, `PLR0913` ≤ 8 (generated file exempt), `PLR0915`, `E501`; `mypy --strict`; modules ≤ 400 lines.
+- Python minimum is 3.10. Every function, including private helpers, tests and generators, has a concise purpose docstring; an AST test enforces this.
 
-- Hashes: Guava `Hashing.murmur3_128()` over a length-prefixed UTF-16 encoding of the value tuple (`len₁ v₁ len₂ v₂ …`) in `update_view`; collision check `agg_by(count, by=Id)`; test vectors in `test/hash_vectors.json` for any second producer.
-- `i64` split: `VkHi = (int)(v >> 32)`, `VkLo = (int) v` (`epochNanos` for time); shader recombines and subtracts a per-frame origin in u32 math before converting to f32. P stores hi/lo f32 for `f64` slots too.
+- Hashes: Guava `Hashing.murmur3_128().hashUnencodedChars(encoded).asLong()`. Each tuple value encodes as `<Java-type>:N;` for null or `<Java-type>:V<UTF-16-length>:<String.valueOf(value)>;`; concatenate values, with `""` for the empty tuple. An engine count over distinct `(Id, Key)` pairs rejects null hashes or collisions; repeated tuples are allowed. Shared vectors live in `test/hash_vectors.json`.
+- `i64` split: use Java `Long.rotateRight(v, 32)` and boxed `Long.intValue()` for the high word, and boxed `Long.intValue()` for the low word. Deephaven's parser rejects `>>`, and null-aware casts can change raw bits. Restore JS API null words to `0x80000000` before recombination. Instant/ZonedDateTime use epoch nanos, LocalDate epoch days, LocalTime nanos since midnight; the spec retains the dtype. The shader subtracts a per-frame origin in u32 math before converting to f32. P stores hi/lo f32 for `f64` slots too.
 - Slot map keyed by `RowId`; falls back to `rowKey.asNumber()` (keys ≥ 2⁵³ unsupported, asserted in tests). A filter swap diffs old and new snapshots by `RowId` and uploads only the difference.
 - `DeltaSource` interface: `onSnapshot(columns: TypedArray[], rowIds: BigInt64Array)`, `onDelta({added, removed, modified}: {rowIds, columns})`; `transport/jsapi/` adapts `SubscriptionTableData` to it.
-- Exported tables live in a figure-owned `LivenessScope`; `Figure.close()` and connection close release it.
+- Exported tables live in a figure-owned `LivenessScope`; `Figure.close()` releases this figure's ownership. Composed/imported values retain independent source references. Client disconnect must not close a figure shared with another client.
 - Arena: one storage buffer per slot, grown by doubling; `writeBuffer` per contiguous range; removed → `NaN` tombstone + free list. P: slabs, compaction at 25% free, `shifted` ranges.
 - Per-group draw index rebuilt only for groups touched by a delta; tail append is O(1). P: GPU radix sort when `Ord` is set.
 - Per-group buffer: color, symbol, width, dash, opacity, visibility, z, pane, `x_axis`, `y_axis` indexes, scale-mode origin. 64 bytes per group, indexed by the figure-wide palette slot of the group value `Id`. Axis transforms live in a storage buffer indexed by axis id; pane rects in another.
@@ -477,11 +478,15 @@ Code shape (Python):
 
 ## Stack
 
-Each PR targets the one above it. ~800 added lines max, tests and docs included.
+Each PR targets the one above it. Target ~800 added lines, tests and docs included.
+PR 1 exceeded that estimate: ~2,200 handwritten Python lines including tests and
+generation tooling, plus generated constructors/contracts/goldens and docs. Its
+complete foundation scope is retained as requested; later estimates remain targets,
+not measured results.
 
 | #   | Tier | PR                                  | Contents                                                                                                                                                                                                                             | ~Lines |
 | --- | ---- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
-| 1   | M    | Python foundation                   | Package, registration, spec v1 + JSON Schema, `Figure` with `+`/`/` and `update_*`, `from_spec`, `tables.py`, tests                                                                                                                  | 800    |
+| 1   | M    | Python foundation                   | Python 3.10+ package, fetch-only registration, spec v1 + generated JSON Schema/TS, recursive composition and `update_*`, `from_spec`, two-table engine pipeline, converters, tests and CI; no renderer yet                              | 2,200 handwritten Python + generated assets/docs |
 | 2   | M    | JS model                            | Plugin, `DeltaSource` (typed arrays + int64 row ids) + JS API adapter, `SonarModel`, `MarkArena`, `keys` slot maps, delta tests                                                                                                      | 800    |
 | 3   | M    | Renderer core                       | `Backend`, page-level `GPUDevice`, DOM-free renderer, line/point pipelines, DOM axes (time/linear/log/category), `SonarTheme`, `dh.i18n` formats, wheel zoom/pan, errors                                                             | 800    |
 | 4   | M    | Benchmark harness                   | `server.py`, Playwright driver, metrics, HUD, CI gate                                                                                                                                                                                | 500    |
@@ -546,12 +551,12 @@ Each PR targets the one above it. ~800 added lines max, tests and docs included.
 
 ## Done when
 
-- [ ] (PR 1) `sn.line(t, x, y, by)` on a ticking table yields `marks`/`keys` that tick without Python listeners; a test asserts no listener registration.
-- [ ] (PR 1) A figure with 6 layers, 3 panes and 5 LOD levels exports exactly two tables; a test asserts the count.
-- [ ] (PR 1) `python tools/gen_charts.py --check` passes; `mypy --strict` and the ruff limits pass; every M chart has a golden spec + schema fixture.
-- [ ] (PR 1) `sn.from_spec(f.spec, f.tables)` renders identically to `f`; `f.spec` validates against the JSON Schema; creation-time errors raise `ValueError` with the codes above.
-- [ ] (PR 1) `sn.line(df, x="t", y="v")` on a pandas DataFrame, a pyarrow Table, and a dict of lists renders the same as on the equivalent `Table`; a `PartitionedTable` by `Sym` produces one group per constituent.
-- [ ] (PR 1) `(a + b) / c` produces one spec with two panes and three layers and reuses the source tables.
+- [x] (PR 1) `sn.line(t, x, y, by)` on a ticking table yields `marks`/`keys` that tick without Python listeners; a test asserts no listener registration.
+- [x] (PR 1) A figure with 6 layers, 3 panes and 5 supplied LOD levels exports exactly two tables; a test asserts the count. Actual LOD generation remains PR 13.
+- [x] (PR 1) `python tools/gen_charts.py --check` passes; `mypy --strict` and the ruff limits pass; every initial M chart shortcut has a golden spec + schema fixture. Tox passes on Python 3.10 and 3.12.
+- [x] (PR 1) `sn.from_spec(f.spec, f.tables)` preserves the spec and table rows; `f.spec` validates against the JSON Schema; implemented creation-time errors raise coded `ValueError`. Visual equivalence requires the later renderer.
+- [x] (PR 1) pandas DataFrame, pyarrow Table, dict/list and equivalent engine inputs produce consistent spec/table outputs; NumPy and Arrow-conversion protocol inputs work; a `PartitionedTable` by `Sym` produces one group per constituent.
+- [x] (PR 1) `(a + b) / c` produces one spec with two panes and three layers and reuses the source tables.
 - [ ] (PR 2) `MarkArena` applies added/modified/removed; 10k-row batches apply under 50 ms in a jest benchmark; row keys near 2⁵³ fail loudly.
 - [ ] (PR 2) A sorted ticking source keeps selection and arena slots stable through re-keying; a filter swap re-uploads only rows whose `RowId` changed.
 - [ ] (PR 2) `transport/jsapi/` passes the same `DeltaSource` conformance suite the Flight transport (PR 47) must pass.
