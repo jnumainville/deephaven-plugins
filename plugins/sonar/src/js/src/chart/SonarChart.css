@@ -1,0 +1,28 @@
+.sonar-chart {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 180px;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.sonar-chart canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sonar-axes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sonar-chart-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}

@@ -1,0 +1,68 @@
+import type { ArenaChanges, MarkArena } from '../model/MarkArena';
+import type { Channel } from '../spec/sonar-spec';
+import type { AxisScale } from './AxisScale';
+
+export type Color = readonly [number, number, number, number];
+
+/** Fully resolved theme; no CSS parsing or DOM access belongs in a backend. */
+export interface SonarTheme {
+  readonly background: Color;
+  readonly grid: string;
+  readonly foreground: string;
+  readonly palette: readonly Color[];
+  readonly lineWidth: number;
+  readonly pointRadius: number;
+  readonly font: string;
+}
+
+/** A source-ordered group of lines or points using stable arena slot addresses. */
+export interface DrawGroup {
+  readonly id: string;
+  readonly layer: number;
+  readonly point: boolean;
+  readonly palette: number;
+  readonly slots: readonly number[];
+}
+
+/** One layer's coordinate bindings; category ids have already been positioned. */
+export interface Coordinates {
+  readonly x: Channel;
+  readonly y: Channel;
+  readonly xCategories: ReadonlyMap<bigint, number>;
+  readonly yCategories: ReadonlyMap<bigint, number>;
+}
+
+/** Layout is expressed in physical pixels so a worker can render without DOM. */
+export interface Viewport {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** One layer draw with resolved transforms; geometry lives in persistent GPU buffers. */
+export interface LayerFrame {
+  readonly layer: number;
+  readonly x: AxisScale;
+  readonly y: AxisScale;
+  readonly viewport: Viewport;
+}
+
+/** Narrow rendering seam shared by the GPU implementation and deterministic tests. */
+export interface Backend {
+  sync: (
+    arena: MarkArena,
+    changes: ArenaChanges,
+    coordinates: ReadonlyMap<number, Coordinates>,
+    groups: readonly DrawGroup[],
+    categoriesChanged: boolean
+  ) => void;
+  draw: (
+    width: number,
+    height: number,
+    layers: readonly LayerFrame[],
+    theme: SonarTheme,
+    pixelRatio: number
+  ) => void;
+  dispose: () => void;
+}

@@ -1,0 +1,277 @@
+import golden from '../../../test/golden/line.json';
+import { MarkArena } from '../src/model/MarkArena';
+import { KeyIndex } from '../src/model/KeyIndex';
+import type { Spec } from '../src/spec/sonar-spec';
+import { validateSpec } from '../src/spec/validateSpec';
+import { SonarRenderer } from '../src/render/SonarRenderer';
+import { WebGpuBackend } from '../src/render/WebGpuBackend';
+import { getSharedDevice } from '../src/render/sharedDevice';
+import {
+  ChartController,
+  type ChartChrome,
+} from '../src/chart/ChartController';
+import type { ModelState } from '../src/model/SonarModel';
+import type { RowBatch, ColumnData } from '../src/transport/DeltaSource';
+import type { SonarTheme } from '../src/render/Backend';
+import { splitInteger } from '../src/render/values';
+import chartStyles from '../src/chart/SonarChart.css?inline';
+
+export { getSharedDevice };
+
+/** Source parameters for deterministic geometry and precision regression fixtures. */
+export interface SceneOptions {
+  rows?: number;
+  groups?: number;
+  point?: boolean;
+  origin?: string;
+  doubleOrigin?: number;
+  log?: boolean;
+  nullMiddle?: boolean;
+}
+
+/** Build production-shaped rows without depending on Jest or a running engine. */
+function batch(
+  spec: Spec,
+  options: SceneOptions,
+  start: number,
+  count: number,
+  tick = 0
+): RowBatch {
+  const total = options.rows ?? 300;
+  const groups = options.groups ?? 2;
+  const perGroup = Math.ceil(total / groups);
+  const x = new Float64Array(count);
+  const high = new Int32Array(count);
+  const low = new Int32Array(count);
+  const y = new Float64Array(count);
+  const group = new BigInt64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const index = start + i;
+    const position = index % perGroup;
+    const words = splitInteger(BigInt(options.origin ?? 0) + BigInt(position));
+    [high[i], low[i]] = words;
+    x[i] = (options.doubleOrigin ?? 0) + position * 0.125;
+    y[i] =
+      options.log === true
+        ? 10 ** ((position / Math.max(1, perGroup - 1)) * 2)
+        : Math.sin(position * 0.035 + tick) + Math.floor(index / perGroup) * 3;
+    if (options.nullMiddle === true && position === Math.floor(perGroup / 2)) {
+      y[i] = NaN;
+    }
+    group[i] = BigInt(Math.floor(index / perGroup) + 1);
+  }
+  const columns = new Map<string, ColumnData>([
+    ['Layer', new Int32Array(count)],
+    ['Lod', new Int32Array(count)],
+    ['GroupId', group],
+    ['RowIdHi', new Int32Array(count)],
+    ['RowIdLo', Int32Array.from({ length: count }, (_, i) => start + i)],
+    ['F0', y],
+  ]);
+  if (spec.layers[0].channels.x.type === 'f64') columns.set('F1', x);
+  else {
+    columns.set('I0Hi', high);
+    columns.set('I0Lo', low);
+  }
+  return {
+    rowKeys: Float64Array.from({ length: count }, (_, i) => start + i),
+    columns,
+  };
+}
+
+/** Provide the same observable model surface used by the real chart controller. */
+export class SceneModel {
+  readonly arena: MarkArena;
+
+  readonly keys = new KeyIndex();
+
+  readonly spec: Spec;
+
+  private readonly listeners = new Set<(state: ModelState) => void>();
+
+  /** Seed grouped data and its dictionary using the Python golden contract. */
+  constructor(readonly options: SceneOptions) {
+    const value = validateSpec(JSON.parse(JSON.stringify(golden.spec)));
+    this.spec = {
+      ...value,
+      layers: [
+        {
+          ...value.layers[0],
+          mark: options.point === true ? 'scatter' : 'line',
+          channels: {
+            ...value.layers[0].channels,
+            x:
+              options.doubleOrigin !== undefined
+                ? { column: 'X', slot: 'F1', type: 'f64', dtype: 'double' }
+                : {
+                    ...value.layers[0].channels.x,
+                    dtype:
+                      options.origin === undefined
+                        ? 'long'
+                        : 'java.time.Instant',
+                  },
+          },
+        },
+      ],
+      panes: [
+        {
+          ...value.panes[0],
+          axes: {
+            x: {
+              type: options.origin === undefined ? 'linear' : 'time',
+              side: null,
+              options: {},
+            },
+            y: {
+              type: options.log === true ? 'log' : 'linear',
+              side: null,
+              options: {},
+            },
+          },
+        },
+      ],
+    };
+    this.arena = new MarkArena(this.spec);
+    this.arena.apply({
+      type: 'snapshot',
+      rows: batch(this.spec, options, 0, options.rows ?? 300),
+    });
+    const groups = options.groups ?? 2;
+    this.keys.apply({
+      type: 'snapshot',
+      rows: {
+        rowKeys: Float64Array.from({ length: groups }, (_, i) => i),
+        columns: new Map<string, ColumnData>([
+          ['Kind', new Int32Array(groups)],
+          ['Layer', new Int32Array(groups)],
+          ['Axis', Array.from({ length: groups }, () => '')],
+          [
+            'Id',
+            BigInt64Array.from({ length: groups }, (_, i) => BigInt(i + 1)),
+          ],
+          ['Key', Array.from({ length: groups }, (_, i) => `group:${i}`)],
+          ['Label', Array.from({ length: groups }, (_, i) => `Group ${i}`)],
+          [
+            'Order',
+            BigInt64Array.from({ length: groups }, (_, i) => BigInt(i)),
+          ],
+        ]),
+      },
+    });
+  }
+
+  /** Retain callbacks exactly as the production model does. */
+  subscribe(listener: (state: ModelState) => void): () => void {
+    this.listeners.add(listener);
+    listener({ status: 'ready', rows: this.arena.size, keys: this.keys.size });
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Modify payloads without changing semantic slots or line topology. */
+  tick(count: number, phase = 1): void {
+    this.arena.apply({
+      type: 'delta',
+      added: batch(this.spec, this.options, 0, 0),
+      modified: batch(this.spec, this.options, 0, count, phase),
+      removed: new Float64Array(),
+    });
+    for (const listener of this.listeners) {
+      listener({
+        status: 'ready',
+        rows: this.arena.size,
+        keys: this.keys.size,
+      });
+    }
+  }
+}
+
+export const theme: SonarTheme = {
+  background: [1, 1, 1, 1],
+  foreground: 'black',
+  grid: '#dddddd',
+  palette: [
+    [1, 0, 0, 1],
+    [0, 0, 1, 1],
+  ],
+  lineWidth: 2,
+  pointRadius: 3,
+  font: '12px sans-serif',
+};
+
+/** Create a real GPU-backed scene for pixel and frame-cost tests. */
+export async function scene(options: SceneOptions = {}): Promise<{
+  device: GPUDevice;
+  model: SceneModel;
+  renderer: SonarRenderer;
+  backend: WebGpuBackend;
+  canvas: HTMLCanvasElement;
+  errors: string[];
+}> {
+  const host = document.getElementById('chart');
+  if (host === null) throw new Error('Missing test host');
+  const canvas = document.createElement('canvas');
+  canvas.width = 800;
+  canvas.height = 500;
+  host.append(canvas);
+  const device = await getSharedDevice(navigator.gpu);
+  const errors: string[] = [];
+  device.addEventListener('uncapturederror', event =>
+    errors.push(event.error.message)
+  );
+  const context = canvas.getContext('webgpu');
+  if (context === null) throw new Error('WEBGPU_UNAVAILABLE');
+  const backend = await WebGpuBackend.create(
+    device,
+    context,
+    navigator.gpu.getPreferredCanvasFormat()
+  );
+  const model = new SceneModel(options);
+  const renderer = new SonarRenderer(
+    model.spec,
+    model.arena,
+    model.keys,
+    backend
+  );
+  renderer.sync();
+  renderer.draw(800, 500, 1, theme);
+  await device.queue.onSubmittedWorkDone();
+  return { device, model, renderer, backend, canvas, errors };
+}
+
+/** Exercise real browser input/theme/device lifecycle without a Deephaven server. */
+export function controlled(options: SceneOptions = {}): {
+  host: HTMLDivElement;
+  canvas: HTMLCanvasElement;
+  model: SceneModel;
+  controller: ChartController;
+  state: { chrome?: ChartChrome; error?: string; frames: number };
+} {
+  const host = document.getElementById('chart');
+  if (!(host instanceof HTMLDivElement)) throw new Error('Missing test host');
+  host.className = 'sonar-chart';
+  const style = document.createElement('style');
+  style.textContent = chartStyles;
+  document.head.append(style);
+  const canvas = document.createElement('canvas');
+  host.append(canvas);
+  const model = new SceneModel(options);
+  const state: { chrome?: ChartChrome; error?: string; frames: number } = {
+    frames: 0,
+  };
+  const controller = new ChartController(
+    host,
+    canvas,
+    model,
+    (_axis, value) => value.toString(),
+    chrome => {
+      state.chrome = chrome;
+      state.frames += 1;
+      host.dataset.ready = 'true';
+    },
+    error => {
+      state.error = error.message;
+      host.dataset.error = error.message;
+    }
+  );
+  return { host, canvas, model, controller, state };
+}

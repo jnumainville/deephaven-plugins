@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import SonarView from '../SonarView';
 import {
   api as mockApi,
@@ -15,7 +21,20 @@ jest.mock('@deephaven/jsapi-bootstrap', () => ({
   useApi: () => mockApi,
 }));
 
-it('shows actual data readiness without claiming to render and cleans up on unmount', async () => {
+jest.mock('../chart/SonarChart', () => ({
+  __esModule: true,
+  default: ({ onError }: { onError: (error: Error) => void }) => (
+    <button
+      type="button"
+      data-testid="connected-chart"
+      onClick={() => onError(new Error('WEBGPU_UNAVAILABLE'))}
+    >
+      Chart
+    </button>
+  ),
+}));
+
+it('mounts the renderer after both snapshots and cleans up the model on unmount', async () => {
   const mark = mockTable();
   const key = mockTable(keys([]));
   const events = new Events();
@@ -41,9 +60,10 @@ it('shows actual data readiness without claiming to render and cleans up on unmo
     mark.events.emit('updated', tableData(marks([{ id: BigInt(1) }])));
     key.events.emit('updated', tableData(keys([{ id: BigInt(7) }])));
   });
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Sonar data ready (1 marks). Renderer not yet available.'
-  );
+  expect(screen.getByTestId('connected-chart')).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId('connected-chart'));
+  expect(screen.getByRole('alert')).toHaveTextContent('WEBGPU_UNAVAILABLE');
+  expect(widget.close).toHaveBeenCalledTimes(1);
   unmount();
   expect(widget.close).toHaveBeenCalledTimes(1);
   expect(mark.subscription.close).toHaveBeenCalledTimes(1);

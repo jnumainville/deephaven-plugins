@@ -1,0 +1,107 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSelector } from 'react-redux';
+import { getSettings, type RootState } from '@deephaven/redux';
+import { useApi } from '@deephaven/jsapi-bootstrap';
+import type { SonarModel } from '../model/SonarModel';
+import { ChartController, type ChartChrome } from './ChartController';
+import { tickFormatter } from './ticks';
+import Axes from './Axes';
+import styles from './SonarChart.css?inline';
+
+/** Browser boundary: owns the canvas/chrome, while the parent retains model ownership. */
+export default function SonarChart({
+  model,
+  onError,
+}: {
+  model: SonarModel;
+  onError: (error: Error) => void;
+}): JSX.Element {
+  const api = useApi();
+  const settings = useSelector(getSettings<RootState>);
+  const container = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const controller = useRef<ChartController>();
+  const [chrome, setChrome] = useState<ChartChrome>();
+  const [error, setError] = useState<Error>();
+  const format = useMemo(
+    () =>
+      tickFormatter(
+        api,
+        settings.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+        settings.defaultDateTimeFormat || 'yyyy-MM-dd HH:mm:ss',
+        settings.defaultDecimalFormatOptions?.defaultFormatString ??
+          '#,##0.######',
+        settings.defaultIntegerFormatOptions?.defaultFormatString ?? '#,##0'
+      ),
+    [
+      api,
+      settings.timeZone,
+      settings.defaultDateTimeFormat,
+      settings.defaultDecimalFormatOptions?.defaultFormatString,
+      settings.defaultIntegerFormatOptions?.defaultFormatString,
+    ]
+  );
+  const formatter = useRef(format);
+  formatter.current = format;
+  const failure = useRef(onError);
+  failure.current = onError;
+  useEffect(() => {
+    const element = container.current;
+    const surface = canvas.current;
+    if (element === null || surface === null) return undefined;
+    setError(undefined);
+    const current = new ChartController(
+      element,
+      surface,
+      model,
+      formatter.current,
+      setChrome,
+      reason => {
+        setError(reason);
+        failure.current(reason);
+      }
+    );
+    controller.current = current;
+    return () => {
+      current.close();
+      controller.current = undefined;
+    };
+  }, [model]);
+  useEffect(() => {
+    controller.current?.setFormatter(format);
+  }, [format]);
+  return (
+    <div
+      ref={container}
+      className="sonar-chart"
+      data-testid="sonar-chart"
+      aria-label="Sonar chart"
+    >
+      <style>{styles}</style>
+      <canvas
+        ref={canvas}
+        data-testid="sonar-canvas"
+        aria-label="Chart marks"
+      />
+      {chrome !== undefined && error === undefined && (
+        <Axes
+          axes={chrome.axes}
+          viewport={chrome.viewport}
+          width={chrome.width}
+          height={chrome.height}
+          theme={chrome.theme}
+        />
+      )}
+      {error !== undefined && (
+        <div role="alert" className="sonar-chart-message">
+          Sonar: {error.message}
+        </div>
+      )}
+      {chrome === undefined && error === undefined && (
+        <div role="status" className="sonar-chart-message">
+          Initializing WebGPU...
+        </div>
+      )}
+    </div>
+  );
+}

@@ -566,8 +566,10 @@ it contains no renderer.
 - [x] (PR 2) A real sorted ticking source keeps arena slots (future selection handles) stable through modifications, insertion-induced native shifts, and removal. A real filtered-source swap retains unchanged slots and produces zero unchanged channel writes. Selection UI and GPU uploads remain PRs 7/8 and 3.
 - [x] (PR 2) `transport/jsapi/` passes the reusable `DeltaSource` conformance suite, including shift-only updates; the Flight transport (PR 47) must run the same suite. This does not claim that Flight is implemented.
 - [ ] (PR 3) 200 groups × 50k points at 60 fps while ticking 10k rows/s; `--sn-grid-color` change recolors next frame; labels use the user's timezone.
-- [ ] (PR 3) Browser without WebGPU shows `WEBGPU_UNAVAILABLE`.
-- [ ] (PR 3) Two figures on one page share one `GPUDevice`; the renderer module imports nothing from `window` or `document` (lint rule).
+- (PR 3 validation) CSS invalidation and exact-nanosecond timezone formatting pass tests. The available Chromium adapter is SwiftShader, including with hardware requested; 10M/60fps remains unverified. A prior 1M-row software run measured 0.061 fps; the opt-in hardware gate now rejects software adapters before allocating the workload.
+- (PR 3 scope) Actual renderer/browser implementation is about 2,100 production lines, excluding tests; the original 800-line estimate was too low. The installed widget was verified against a real server with line/scatter charts and ticking autorange.
+- [x] (PR 3) Browser without WebGPU shows `WEBGPU_UNAVAILABLE`.
+- [x] (PR 3) Two figures share one `GPUDevice` request (unit tested); real browser rendering and one device-loss recovery pass; the renderer module imports nothing from `window` or `document` (lint rule).
 - [ ] (PR 6) `Sym=AAPL` has the same color in a line layer and an ohlc layer; colors survive a filter swap and a reload.
 - [ ] (PR 4) `line_by --groups 200 --rows 10_000_000 --rate 100_000` reports ≥ 60 fps, `cpu_ms/frame` ≤ 4, `ingest_rows/s` ≥ 100,000 on an M1-class laptop; `scatter_1m` first paint < 500 ms; CI gate fails on 20% regression.
 - [ ] (PR 5) `sn.bar(t, x="Sym", y="Vol", by="Side", barmode="stack")` renders with a categorical axis that reorders when `category_order="value"` and the data ticks; `sn.bar(t, x="Vol", y="Sym")` renders horizontally.

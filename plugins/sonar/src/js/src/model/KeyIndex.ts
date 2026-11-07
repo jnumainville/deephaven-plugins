@@ -63,6 +63,8 @@ function identity(value: KeyEntry): string {
 
 /** Maintain constant-time descriptor lookups and stable, cross-layer palette slots. */
 export class KeyIndex {
+  revision = 0;
+
   private readonly rows = new Map<number, KeyEntry>();
 
   private readonly entries = new Map<string, Map<number, KeyEntry>>();
@@ -99,6 +101,21 @@ export class KeyIndex {
   /** Keep dense category addresses stable while display order changes independently. */
   categorySlot(layer: number, axis: string, id: bigint): number | undefined {
     return this.categories.get(`${layer}/${JSON.stringify(axis)}`)?.get(id);
+  }
+
+  /** List unique active categories in display order, independent of stable slots. */
+  categoryEntries(layer: number, axis: string): readonly KeyEntry[] {
+    const values: KeyEntry[] = [];
+    for (const owners of this.entries.values()) {
+      const { value } = owners.values().next();
+      if (value?.kind === 1 && value.layer === layer && value.axis === axis) {
+        values.push(value);
+      }
+    }
+    return values.sort((a, b) => {
+      if (a.order !== b.order) return a.order < b.order ? -1 : 1;
+      return a.id < b.id ? -1 : Number(a.id !== b.id);
+    });
   }
 
   /** Apply only changed dictionary rows while retaining historical slot assignments. */
@@ -158,6 +175,14 @@ export class KeyIndex {
       }
       owners.set(key, value);
       this.rows.set(key, value);
+    }
+    if (
+      update.type === 'snapshot' ||
+      update.added.rowKeys.length > 0 ||
+      update.modified.rowKeys.length > 0 ||
+      update.removed.length > 0
+    ) {
+      this.revision += 1;
     }
   }
 

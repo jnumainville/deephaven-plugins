@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => ({
       external: [
         'react',
         'react-dom',
+        'react-redux',
         '@deephaven/jsapi-bootstrap',
         '@deephaven/plugin',
       ],

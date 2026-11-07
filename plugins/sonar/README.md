@@ -1,19 +1,17 @@
 # Sonar
 
-Deephaven-native plotting foundation. Python constructs versioned figure
-specifications and two ticking transport tables; the JavaScript plugin ingests
-their deltas into a DOM-free model. **It does not render charts yet.** The widget
-shows model readiness, not a plot. Requires Python 3.10 or newer.
-The WebGPU renderer is PR 3 in the [Sonar plan](../../plans/sonar.md).
+Deephaven-native WebGPU plotting. Python constructs versioned figure specifications
+and two ticking transport tables; the JavaScript plugin renders single-pane
+Cartesian **line and scatter** charts from their deltas. Requires Python 3.10
+or newer and a WebGPU-capable browser. Other marks, recursive layouts, generated
+LOD, and richer interaction remain later PRs in the [Sonar plan](../../plans/sonar.md).
 
 ```python
 from deephaven import time_table
 import deephaven.plot.sonar as sn
 
 prices = time_table("PT0.1s").update(["Price=100 + sin(ii / 10.0)", "Volume=ii % 100"])
-price = sn.line(prices, x="Timestamp", y="Price")
-volume = sn.bar(prices, x="Timestamp", y="Volume")
-figure = (price / volume).update(title="Prices and volume")
+figure = sn.line(prices, x="Timestamp", y="Price")
 marks, keys = figure.tables["marks"], figure.tables["keys"]
 restored = sn.from_spec(figure.spec, figure.tables)
 ```
@@ -36,7 +34,8 @@ restored = sn.from_spec(figure.spec, figure.tables)
   `update_layers(kind="line", y="OtherColumn")` rewires source columns.
 - Axis configuration: `x_axis=sn.axis(...)`, `y_axis="volume"` and
   `update(axes={"volume": {"side": "right"}})`. Axis metadata is preserved;
-  axis rendering/calendars/follow behavior arrive in later PRs.
+  compatible named axes render on any side; calendars and follow behavior
+  arrive in later PRs.
 - Style, streaming, interaction and transform options are JSON metadata in
   this foundation, not implemented renderer features. Runtime group style maps,
   rules, and callbacks arrive in their respective PRs.
@@ -117,7 +116,7 @@ The [JS source](src/js/src/) separates transport, storage, and the widget UI:
   group palettes, persistent category slots, and encoded-key collision checks.
 - `model/SonarModel.ts`: owns fetched tables, sources, and the widget. Readiness
   waits for both initial snapshots. Disposal closes only client-owned resources.
-- `SonarView.tsx`: loading, explicit errors, and model-ready status; no renderer.
+- `SonarView.tsx`: loading, explicit errors, and chart ownership after both snapshots.
 
 Steady state uses one widget stream and two table subscriptions regardless of
 layer, group, or level count. `replaceMarks` allows one pending filtered source;
@@ -135,8 +134,52 @@ as evidence of end-to-end ingestion performance.
 
 Disconnects are terminal with an explicit reopen instruction; automatic
 reconnection is not implemented. Client commands and live spec patches are
-explicitly rejected. Rendering, GPU writes, interaction/selection UI, palettes
-on screen, and generated LOD remain later PRs.
+explicitly rejected. Selection/hover/legend UI, channel-driven styles, and
+generated LOD remain later PRs.
+
+## Renderer and browser boundary
+
+- [render/](src/js/src/render/) is DOM-free. `SonarRenderer` resolves groups,
+  cached block extrema, category ordering, named axes, and view transforms.
+  `WebGpuBackend` owns persistent column/index/uniform buffers. Ticks upload
+  changed coordinate ranges; value-only changes retain group geometry.
+  Zoom/pan change uniforms, not coordinate payloads.
+- One `GPUDevice` and compiled pipeline are shared across figures. Closing a
+  chart releases its buffers, not that device. Device loss gets one recovery;
+  subsequent loss, validation errors, missing WebGPU, and resource limits
+  produce explicit errors. Terminal widget errors close its transport resources.
+- [chart/](src/js/src/chart/) owns DOM axes, user formatting, CSS, resize,
+  pointer input, and coalesced frame scheduling; idle charts have no frame loop.
+  Wheel zooms around the cursor (Shift: x only, Alt: y only); drag pans;
+  double-click restores autorange. Manual domains survive ticking updates.
+- Linear, log, temporal, and categorical axes are supported. Nanosecond/int64
+  coordinates retain raw words until shader-side origin subtraction. Temporal
+  labels use Deephaven formatters and the user's timezone; LocalDate/LocalTime
+  remain wall-clock values. Doubles use compensated float32 pairs, not native
+  GPU float64: extremely narrow high-offset ranges can still lose precision.
+  Coordinates outside normal float32 magnitude and unrepresentable domains
+  fail with `NUMERIC_RANGE_UNSUPPORTED`; dynamic normalization is not implemented.
+- Only raw level zero is drawn. Unsupported marks/layouts fail explicitly
+  instead of showing an incomplete successful figure. Broader layout remains
+  represented in the spec; the renderer does not impose a grammar restriction.
+
+CSS custom properties may be inherited from any chart ancestor:
+
+```css
+.my-dashboard {
+  --sn-background: #15171c;
+  --sn-foreground: #e8eaf0;
+  --sn-grid-color: #343840;
+  --sn-color-0: #ff6666;
+  --sn-line-width: 2;
+  --sn-point-radius: 3;
+  --sn-font: 12px sans-serif;
+}
+```
+
+`--sn-color-0` through `--sn-color-9` override the default palette. Host theme
+variables supply fallbacks. Ancestor class/style and stylesheet changes schedule
+the next frame; generated chart chrome does not trigger a render-feedback loop.
 
 ## Development
 
@@ -148,6 +191,7 @@ python tools/gen_charts.py --check
 python tools/plugin_builder.py --js --install sonar
 npm run test:unit -- --testPathPattern="plugins/sonar" --runInBand
 npm run build --workspace=@deephaven/js-plugin-sonar
+npm run test:renderer --workspace=@deephaven/js-plugin-sonar
 cd plugins/sonar
 tox -e py3.10,py3.12
 ```
@@ -165,3 +209,24 @@ and share a transport-conformance suite with future adapters. Built-in arena
 benchmarks gate complete 10,000-row add/modify/remove batches at 50 ms each,
 including dirty-range output. These measure storage work, not JS API copying,
 row-key reconciliation, network throughput, rendering, or frame rate.
+
+Standalone Playwright tests exercise real WebGPU pixels, grouped ticking lines,
+precise integer/time and large-offset double coordinates, unavailable WebGPU,
+zoom/pan/reset, resize, CSS invalidation, and device recovery. They run against
+a dedicated Vite fixture, not a live engine.
+
+The opt-in raw-renderer measurement is:
+
+```sh
+SONAR_HARDWARE_GPU=1 SONAR_PERFORMANCE=1 \
+  npm run test:renderer --workspace=@deephaven/js-plugin-sonar \
+  -- --grep="measures the PR 3"
+```
+
+It defaults to 10 million rows/200 groups (`SONAR_ROWS` overrides rows), gates
+60 completed frames/s and approximately 10k modified rows/s, and rejects software
+adapters before allocating that workload. It is not PR 4's end-to-end benchmark.
+Native hardware was unavailable during PR 3 validation: even unforced Chromium
+reported SwiftShader. An earlier 1M-row software run measured 0.061 fps and
+19.6 s initialization; this is **not** evidence that the hardware target is met.
+The 10M-row/60fps acceptance item remains unverified.

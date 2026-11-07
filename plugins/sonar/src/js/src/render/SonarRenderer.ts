@@ -1,0 +1,330 @@
+import { getOrThrow } from '@deephaven/utils';
+import type { KeyIndex } from '../model/KeyIndex';
+import type { MarkArena } from '../model/MarkArena';
+import type { Axis, Channel, Layer, Spec } from '../spec/sonar-spec';
+import { BoundsIndex, type Extent } from './BoundsIndex';
+import {
+  axisType,
+  makeScale,
+  navigateScale,
+  type AxisScale,
+} from './AxisScale';
+import type {
+  Backend,
+  Coordinates,
+  DrawGroup,
+  SonarTheme,
+  Viewport,
+} from './Backend';
+
+/** Axis geometry and labels passed to DOM chrome without exposing GPU resources. */
+export interface ChartAxis {
+  readonly id: string;
+  readonly dimension: 'x' | 'y';
+  readonly side: 'left' | 'right' | 'top' | 'bottom';
+  readonly offset: number;
+  readonly scale: AxisScale;
+  readonly categories: readonly string[];
+  readonly options: Axis['options'];
+}
+
+interface AxisState {
+  readonly definition: Axis;
+  readonly dimension: 'x' | 'y';
+  readonly channel: Channel;
+  readonly layers: { layer: number; channel: Channel; bounds: BoundsIndex }[];
+  positions: ReadonlyMap<bigint, number>;
+  labels: readonly string[];
+  automatic: AxisScale;
+  manual?: AxisScale;
+}
+
+/** Coordinate model and incremental draw orchestration, usable without DOM or GPU. */
+export class SonarRenderer {
+  private readonly axes = new Map<string, AxisState>();
+
+  private readonly groups = new Map<string, DrawGroup>();
+
+  private readonly layers: Map<number, Layer>;
+
+  private initial = true;
+
+  private keyRevision = -1;
+
+  /** Validate only today's render capabilities; preserve the unrestricted wire grammar. */
+  constructor(
+    private readonly spec: Spec,
+    private readonly arena: MarkArena,
+    private readonly keys: KeyIndex,
+    private readonly backend: Backend
+  ) {
+    if (spec.layout.kind !== 'pane' || spec.panes.length !== 1) {
+      throw new Error(
+        'UNSUPPORTED_LAYOUT: recursive pane rendering arrives in PR 9'
+      );
+    }
+    const pane = spec.panes[0];
+    if (pane.coords !== 'cartesian') {
+      throw new Error(`UNSUPPORTED_COORDINATES: ${pane.coords}`);
+    }
+    this.layers = new Map(spec.layers.map(layer => [layer.id, layer]));
+    for (const layer of spec.layers) {
+      if (layer.mark !== 'line' && layer.mark !== 'scatter') {
+        throw new Error(
+          `UNSUPPORTED_MARK: ${layer.mark}; PR 3 renders line and scatter`
+        );
+      }
+      for (const dimension of ['x', 'y'] as const) {
+        const channel = layer.channels[dimension];
+        if (channel === undefined) {
+          throw new Error(`MISSING_CHANNEL: ${dimension}`);
+        }
+        const id = dimension === 'x' ? layer.x_axis : layer.y_axis;
+        const definition = getOrThrow(new Map(Object.entries(pane.axes)), id);
+        if (
+          (axisType(definition, channel) === 'category') !==
+          (channel.type === 'cat')
+        ) {
+          throw new Error(
+            `AXIS_TYPE_MISMATCH: ${id} needs a compatible category channel`
+          );
+        }
+        const existing = this.axes.get(id);
+        if (
+          existing !== undefined &&
+          (existing.dimension !== dimension ||
+            axisType(existing.definition, existing.channel) !==
+              axisType(definition, channel))
+        ) {
+          throw new Error(`AXIS_TYPE_MISMATCH: ${id}`);
+        }
+        const state: AxisState = existing ?? {
+          definition,
+          dimension,
+          channel,
+          layers: [],
+          positions: new Map(),
+          labels: [],
+          automatic: makeScale(definition, channel),
+        };
+        state.layers.push({
+          layer: layer.id,
+          channel,
+          bounds: new BoundsIndex(
+            arena,
+            layer.id,
+            channel,
+            definition.type === 'log'
+          ),
+        });
+        this.axes.set(id, state);
+      }
+    }
+  }
+
+  /** Consume coalesced model changes once, preserving untouched GPU payloads and indices. */
+  sync(): void {
+    let changes = this.arena.takeChanges();
+    if (this.initial) {
+      changes = {
+        ...changes,
+        resized: true,
+        groups: new Set(this.arena.groupIds()),
+      };
+    }
+    const categoriesChanged = this.keyRevision !== this.keys.revision;
+    for (const [id, axis] of this.axes) {
+      let extent: Extent | undefined;
+      if (axisType(axis.definition, axis.channel) === 'category') {
+        if (categoriesChanged || this.initial) {
+          const entries = new Map<
+            bigint,
+            { id: bigint; order: bigint; label: string }
+          >();
+          for (const layer of axis.layers) {
+            for (const value of this.keys.categoryEntries(layer.layer, id)) {
+              entries.set(value.id, value);
+            }
+          }
+          const ordered = [...entries.values()].sort((a, b) => {
+            if (a.order !== b.order) return a.order < b.order ? -1 : 1;
+            return a.id < b.id ? -1 : Number(a.id !== b.id);
+          });
+          axis.positions = new Map(ordered.map((value, i) => [value.id, i]));
+          axis.labels = ordered.map(value => value.label);
+        }
+        extent = [-0.5, Math.max(0.5, axis.labels.length - 0.5)];
+      } else {
+        for (const value of axis.layers) {
+          const bounds = value.bounds.update(changes);
+          if (bounds !== undefined) {
+            extent =
+              extent === undefined
+                ? bounds
+                : [
+                    bounds[0] < extent[0] ? bounds[0] : extent[0],
+                    bounds[1] > extent[1] ? bounds[1] : extent[1],
+                  ];
+          }
+        }
+      }
+      axis.automatic = makeScale(axis.definition, axis.channel, extent);
+    }
+    const coordinates = new Map<number, Coordinates>();
+    for (const layer of this.layers.values()) {
+      coordinates.set(layer.id, {
+        x: layer.channels.x,
+        y: layer.channels.y,
+        xCategories: getOrThrow(this.axes, layer.x_axis).positions,
+        yCategories: getOrThrow(this.axes, layer.y_axis).positions,
+      });
+    }
+    const changed: DrawGroup[] = [];
+    for (const id of changes.groups) {
+      const [layerText, levelText, groupText] = id.split('/');
+      if (levelText !== '0') continue;
+      const layer = Number(layerText);
+      const group = BigInt(groupText);
+      const value = getOrThrow(this.layers, layer);
+      const description: DrawGroup = {
+        id,
+        layer,
+        point: value.mark === 'scatter',
+        palette: this.keys.paletteSlot(group) ?? 0,
+        slots: this.arena.groupSlots(layer, group),
+      };
+      this.groups.set(id, description);
+      changed.push(description);
+    }
+    if (categoriesChanged) {
+      for (const [id, description] of this.groups) {
+        const group = BigInt(id.split('/')[2]);
+        const palette = this.keys.paletteSlot(group) ?? 0;
+        if (description.palette !== palette) {
+          const updated = { ...description, palette };
+          this.groups.set(id, updated);
+          changed.push(updated);
+        }
+      }
+    }
+    this.backend.sync(
+      this.arena,
+      changes,
+      coordinates,
+      changed,
+      categoriesChanged
+    );
+    this.keyRevision = this.keys.revision;
+    this.initial = false;
+  }
+
+  /** Resolve named axes and outward offsets without imposing an axis count limit. */
+  chartAxes(): readonly ChartAxis[] {
+    const offsets = { left: 0, right: 0, top: 0, bottom: 0 };
+    const axes: ChartAxis[] = [];
+    for (const [id, value] of this.axes) {
+      const side =
+        value.definition.side ?? (value.dimension === 'x' ? 'bottom' : 'left');
+      if ((value.dimension === 'x') !== (side === 'top' || side === 'bottom')) {
+        throw new Error(
+          `INVALID_AXIS_SIDE: ${id} is not compatible with ${side}`
+        );
+      }
+      axes.push({
+        id,
+        dimension: value.dimension,
+        side,
+        offset: offsets[side],
+        scale: value.manual ?? value.automatic,
+        categories: value.labels,
+        options: value.definition.options,
+      });
+      offsets[side] += side === 'left' || side === 'right' ? 64 : 44;
+    }
+    return axes;
+  }
+
+  /** Leave CSS-pixel margins for DOM labels; GPU viewports use device pixels. */
+  viewport(width: number, height: number): Viewport {
+    const margins = { left: 12, right: 12, top: 12, bottom: 12 };
+    for (const axis of this.chartAxes()) {
+      margins[axis.side] = Math.max(
+        margins[axis.side],
+        axis.offset + (axis.dimension === 'x' ? 44 : 64)
+      );
+    }
+    return {
+      x: margins.left,
+      y: margins.top,
+      width: Math.max(0, width - margins.left - margins.right),
+      height: Math.max(0, height - margins.top - margins.bottom),
+    };
+  }
+
+  /** Render with resolved transforms; the backend needs no access to the page. */
+  draw(
+    width: number,
+    height: number,
+    pixelRatio: number,
+    theme: SonarTheme
+  ): void {
+    const viewport = this.viewport(width, height);
+    const physical = {
+      x: viewport.x * pixelRatio,
+      y: viewport.y * pixelRatio,
+      width: viewport.width * pixelRatio,
+      height: viewport.height * pixelRatio,
+    };
+    this.backend.draw(
+      Math.round(width * pixelRatio),
+      Math.round(height * pixelRatio),
+      [...this.layers.values()].map(layer => ({
+        layer: layer.id,
+        viewport: physical,
+        x: this.scale(layer.x_axis),
+        y: this.scale(layer.y_axis),
+      })),
+      theme,
+      pixelRatio
+    );
+  }
+
+  /** Zoom/pan selected dimensions around normalized plot coordinates, retaining source data. */
+  navigate(
+    x: number,
+    y: number,
+    factor: number,
+    dx = 0,
+    dy = 0,
+    dimension?: 'x' | 'y'
+  ): void {
+    for (const axis of this.axes.values()) {
+      if (dimension !== undefined && axis.dimension !== dimension) continue;
+      axis.manual = navigateScale(
+        axis.manual ?? axis.automatic,
+        axis.dimension === 'x' ? x : y,
+        factor,
+        axis.dimension === 'x' ? dx : dy
+      );
+    }
+  }
+
+  /** Resume autorange after a double-click; subsequent ticks update the domain again. */
+  reset(): void {
+    for (const axis of this.axes.values()) {
+      axis.manual = undefined;
+    }
+  }
+
+  /** Release figure resources, never the page's shared device. */
+  dispose(): void {
+    this.backend.dispose();
+    this.groups.clear();
+  }
+
+  /** Return one axis's active range by its wire identity. */
+  private scale(id: string): AxisScale {
+    const value = getOrThrow(this.axes, id);
+    return value.manual ?? value.automatic;
+  }
+}

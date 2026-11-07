@@ -3,12 +3,14 @@ import { useApi } from '@deephaven/jsapi-bootstrap';
 import type { WidgetComponentProps } from '@deephaven/plugin';
 import { SonarModel, type ModelState } from './model/SonarModel';
 import type { WidgetHandle } from './transport/jsapi/JsApiEvents';
+import SonarChart from './chart/SonarChart';
 
-/** Show honest model readiness until the WebGPU renderer lands in PR 3. */
+/** Own one widget/model and mount the chart only after both initial snapshots arrive. */
 export default function SonarView({
   fetch,
 }: WidgetComponentProps<WidgetHandle>): JSX.Element {
   const api = useApi();
+  const [readyModel, setReadyModel] = useState<SonarModel>();
   const [state, setState] = useState<ModelState>({
     status: 'loading',
     rows: 0,
@@ -19,6 +21,7 @@ export default function SonarView({
     let model: SonarModel | undefined;
     let unsubscribe: (() => void) | undefined;
     setState({ status: 'loading', rows: 0, keys: 0 });
+    setReadyModel(undefined);
     /** Own the asynchronous widget fetch, including unmounts and initialization errors. */
     async function connect(): Promise<void> {
       try {
@@ -28,7 +31,11 @@ export default function SonarView({
           return;
         }
         model = new SonarModel(api, widget);
-        unsubscribe = model.subscribe(setState);
+        const current = model;
+        unsubscribe = model.subscribe(next => {
+          setState(next);
+          if (next.status === 'ready') setReadyModel(current);
+        });
         await model.start();
       } catch (error) {
         if (!cancelled) {
@@ -51,11 +58,20 @@ export default function SonarView({
   if (state.status === 'error') {
     return <div role="alert">Sonar: {state.error?.message}</div>;
   }
+  if (state.status === 'ready' && readyModel !== undefined) {
+    return (
+      <SonarChart
+        model={readyModel}
+        onError={error => {
+          readyModel.close();
+          setState({ status: 'error', rows: 0, keys: 0, error });
+        }}
+      />
+    );
+  }
   return (
     <div role="status" data-testid="sonar-model-status">
-      {state.status === 'ready'
-        ? `Sonar data ready (${state.rows} marks). Renderer not yet available.`
-        : 'Loading Sonar data...'}
+      Loading Sonar data...
     </div>
   );
 }

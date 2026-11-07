@@ -15,6 +15,14 @@ it('keeps constant-time trace lookups and one palette slot for a group across la
   expect(index.group(1, BigInt(10))?.label).toBe('SYM');
   expect(index.paletteSlot(BigInt(10))).toBe(0);
   expect(index.paletteSlot(BigInt(20))).toBe(1);
+  const { revision } = index;
+  index.apply({
+    type: 'delta',
+    removed: new Float64Array(),
+    added: keys([]),
+    modified: keys([]),
+  });
+  expect(index.revision).toBe(revision);
   index.apply({ type: 'snapshot', rows: keys([{ id: BigInt(20) }]) });
   expect(index.group(0, BigInt(10))).toBeUndefined();
   index.apply({ type: 'snapshot', rows: keys([{ id: BigInt(10) }]) });

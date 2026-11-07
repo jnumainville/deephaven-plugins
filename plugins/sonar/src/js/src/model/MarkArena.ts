@@ -164,6 +164,11 @@ export class MarkArena {
     );
   }
 
+  /** Enumerate current group addresses without scanning every mark slot. */
+  groupIds(): IterableIterator<string> {
+    return this.members.keys();
+  }
+
   /** Apply deltas or diff a replacement snapshot, retaining unchanged identities. */
   apply(update: TableUpdate): void {
     const batches =
