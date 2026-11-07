@@ -13,9 +13,30 @@ const DEFAULT_PALETTE = [
   '#fecb52',
 ];
 
+/** Split the host colorway without splitting spaces/commas inside CSS color functions. */
+function colorwayColors(value: string): string[] {
+  const colors: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === '(') depth += 1;
+    else if (value[i] === ')') depth -= 1;
+    else if (depth === 0 && /[\s,]/.test(value[i])) {
+      if (i > start) colors.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < value.length) colors.push(value.slice(start));
+  return colors;
+}
+
 /** Resolve CSS colors through the browser, including variables and modern color syntax. */
 export function resolveTheme(element: HTMLElement): SonarTheme {
   const styles = getComputedStyle(element);
+  const hostPalette = colorwayColors(
+    styles.getPropertyValue('--dh-color-chart-colorway').trim()
+  );
+  const palette = hostPalette.length > 0 ? hostPalette : DEFAULT_PALETTE;
   const canvas = document.createElement('canvas');
   canvas.width = 1;
   canvas.height = 1;
@@ -58,14 +79,17 @@ export function resolveTheme(element: HTMLElement): SonarTheme {
       '#20242b'
     ),
     grid: property('--sn-grid-color', '--dh-color-chart-grid', '#dce1e8'),
-    palette: DEFAULT_PALETTE.map((fallback, i) =>
-      color(
-        property(`--sn-color-${i}`, `--dh-color-chart-series-${i}`, fallback)
-      )
+    palette: palette.map((fallback, i) =>
+      color(styles.getPropertyValue(`--sn-color-${i}`).trim() || fallback)
     ),
     lineWidth: positive('--sn-line-width', 1.5),
     pointRadius: positive('--sn-point-radius', 3),
-    font: property('--sn-font', '--dh-font-family', '12px sans-serif'),
+    font:
+      styles.getPropertyValue('--sn-font').trim() ||
+      `12px ${
+        styles.getPropertyValue('--font-family-sans-serif').trim() ||
+        'sans-serif'
+      }`,
   };
 }
 

@@ -177,8 +177,10 @@ CSS custom properties may be inherited from any chart ancestor:
 }
 ```
 
-`--sn-color-0` through `--sn-color-9` override the default palette. Host theme
-variables supply fallbacks. Ancestor class/style and stylesheet changes schedule
+`--sn-color-N` overrides entry N of the inherited `--dh-color-chart-colorway`
+palette (all host entries are retained). Without a host colorway, Sonar uses
+its ten-color fallback palette. Fonts inherit `--font-family-sans-serif`;
+`--sn-font` overrides the complete font shorthand. Ancestor class/style and stylesheet changes schedule
 the next frame; generated chart chrome does not trigger a render-feedback loop.
 
 ## Development

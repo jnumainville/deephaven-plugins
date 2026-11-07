@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import type * as Entry from './entry';
 
 declare global {
@@ -46,6 +47,86 @@ async function pixels(
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/renderer-tests/');
+});
+
+test('inherits the actual Deephaven dark/light colorways and preserves Sonar overrides', async ({
+  page,
+}) => {
+  for (const mode of ['dark', 'light']) {
+    const css = ['palette', 'semantic', 'semantic-chart']
+      .map(part =>
+        readFileSync(
+          new URL(
+            `../../../../../node_modules/@deephaven/components/dist/theme/theme-${mode}/theme-${mode}-${part}.css`,
+            import.meta.url
+          ),
+          'utf8'
+        )
+      )
+      .join('\n');
+    await page.addStyleTag({ content: css });
+    const palette = await page.evaluate(async () => {
+      const { resolveTheme } = (await import(
+        '/renderer-tests/entry.ts' as string
+      )) as typeof Entry;
+      const host = document.getElementById('chart');
+      if (host === null) throw new Error('Missing chart host');
+      return resolveTheme(host).palette;
+    });
+    expect(palette).toHaveLength(11);
+    const first = mode === 'dark' ? [116, 214, 225] : [0, 74, 115];
+    const second = mode === 'dark' ? [155, 217, 108] : [0, 122, 77];
+    expect(palette[0]).toEqual([...first.map(value => value / 255), 1]);
+    expect(palette[1]).toEqual([...second.map(value => value / 255), 1]);
+    const override = await page.evaluate(async () => {
+      const { resolveTheme } = (await import(
+        '/renderer-tests/entry.ts' as string
+      )) as typeof Entry;
+      const host = document.getElementById('chart');
+      if (host === null) throw new Error('Missing chart host');
+      host.style.setProperty('--sn-color-0', '#ff0000');
+      const theme = resolveTheme(host);
+      host.style.removeProperty('--sn-color-0');
+      return theme.palette;
+    });
+    expect(override[0]).toEqual([1, 0, 0, 1]);
+    expect(override.slice(1)).toEqual(palette.slice(1));
+  }
+});
+
+test('recolors live GPU marks when the inherited colorway changes', async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    document.documentElement.style.setProperty(
+      '--dh-color-chart-colorway',
+      'rgb(255, 0, 0) color(srgb 0 0 1)'
+    );
+    const { controlled } = (await import(
+      '/renderer-tests/entry.ts' as string
+    )) as typeof Entry;
+    window.sonarControlled = controlled();
+  });
+  await expect(page.locator('#chart')).toHaveAttribute('data-ready', 'true');
+  await expect.poll(async () => (await pixels(page)).red).toBeGreaterThan(300);
+  expect((await pixels(page)).blue).toBeGreaterThan(300);
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty(
+      '--dh-color-chart-colorway',
+      'color-mix(in srgb, rgb(0, 255, 0) 100%, black) rgb(0, 0, 255)'
+    )
+  );
+  await expect.poll(async () => (await pixels(page)).red).toBe(0);
+  expect((await pixels(page)).blue).toBeGreaterThan(300);
+  expect(
+    await page.evaluate(
+      () => window.sonarControlled.state.chrome?.theme.palette[0]
+    )
+  ).toEqual([0, 1, 0, 1]);
+  expect(
+    await page.evaluate(() => window.sonarControlled.state.error)
+  ).toBeUndefined();
+  await page.evaluate(() => window.sonarControlled.controller.close());
 });
 
 test('reports WEBGPU_UNAVAILABLE rather than showing an empty successful chart', async ({

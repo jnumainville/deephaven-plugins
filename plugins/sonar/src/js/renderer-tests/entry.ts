@@ -17,6 +17,7 @@ import { splitInteger } from '../src/render/values';
 import chartStyles from '../src/chart/SonarChart.css?inline';
 
 export { getSharedDevice };
+export { resolveTheme } from '../src/chart/theme';
 
 /** Source parameters for deterministic geometry and precision regression fixtures. */
 export interface SceneOptions {
