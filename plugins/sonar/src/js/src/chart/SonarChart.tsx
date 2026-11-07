@@ -3,10 +3,12 @@ import { useSelector } from 'react-redux';
 import { getSettings, type RootState } from '@deephaven/redux';
 import { useApi } from '@deephaven/jsapi-bootstrap';
 import type { SonarModel } from '../model/SonarModel';
-import { ChartController, type ChartChrome } from './ChartController';
+import { ChartController } from './ChartController';
+import type { ChartChrome } from './Axes';
 import { tickFormatter } from './ticks';
 import Axes from './Axes';
 import styles from './SonarChart.css?inline';
+import BenchmarkHud from './BenchmarkHud';
 
 /** Browser boundary: owns the canvas/chrome, while the parent retains model ownership. */
 export default function SonarChart({
@@ -78,6 +80,7 @@ export default function SonarChart({
       aria-label="Sonar chart"
     >
       <style>{styles}</style>
+      <BenchmarkHud container={container} monitor={model.performance} />
       <canvas
         ref={canvas}
         data-testid="sonar-canvas"

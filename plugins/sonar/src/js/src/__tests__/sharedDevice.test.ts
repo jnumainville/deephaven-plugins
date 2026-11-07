@@ -9,7 +9,10 @@ it('shares concurrent requests and never destroys a device when a consumer close
     destroy: jest.fn(),
   } as Partial<GPUDevice> as GPUDevice;
   const requestDevice = jest.fn(async () => device);
-  const adapter: Partial<GPUAdapter> = { requestDevice };
+  const adapter: Partial<GPUAdapter> = {
+    requestDevice,
+    features: new Set(['timestamp-query']) as GPUSupportedFeatures,
+  };
   const gpu = {
     requestAdapter: jest.fn(async () => adapter as GPUAdapter),
   } as Partial<GPU> as GPU;
@@ -19,6 +22,9 @@ it('shares concurrent requests and never destroys a device when a consumer close
   ]);
   expect(first).toBe(second);
   expect(requestDevice).toHaveBeenCalledTimes(1);
+  expect(requestDevice).toHaveBeenCalledWith({
+    requiredFeatures: ['timestamp-query'],
+  });
   expect(gpu.requestAdapter).toHaveBeenCalledTimes(1);
   expect(device.destroy).not.toHaveBeenCalled();
 });
@@ -34,6 +40,7 @@ it('clears lost and rejected requests so charts can recover', async () => {
       async () =>
         ({
           requestDevice: async () => device,
+          features: new Set() as GPUSupportedFeatures,
         }) as GPUAdapter
     ),
   } as Partial<GPU> as GPU;

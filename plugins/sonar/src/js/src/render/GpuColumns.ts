@@ -9,6 +9,11 @@ export class GpuColumns {
 
   private capacity = 0;
 
+  /** Report actual allocated channel storage, excluding driver-private overhead. */
+  get bytes(): number {
+    return this.buffers.size * Math.max(8, this.capacity * 8);
+  }
+
   /** Bind resource ownership to a device, never to the page's shared lifetime. */
   constructor(private readonly device: GPUDevice) {}
 

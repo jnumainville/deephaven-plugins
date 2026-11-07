@@ -1,6 +1,7 @@
 import type { dh } from '@deephaven/jsapi-types';
 import { readLong, readRowKey } from '../../model/int64';
 import { reconcileRowKeys } from './reconcileRowKeys';
+import type { PerformanceMonitor } from '../../model/PerformanceMonitor';
 import type {
   JsApiEvents,
   TableHandle,
@@ -14,13 +15,26 @@ import type {
 } from '../DeltaSource';
 
 /** Read the public RangeSet API without relying on its nonstandard done flag. */
-function readKeys(range: dh.RangeSet): Float64Array {
-  const indices: number[] = [];
+function readKeys(
+  range: dh.RangeSet,
+  nativeKeys?: dh.LongWrapper[]
+): Float64Array {
+  const indices = new Float64Array(range.size);
+  let position = 0;
   const iterator = range.iterator();
   while (iterator.hasNext()) {
-    indices.push(readRowKey(iterator.next().value));
+    if (position === indices.length) {
+      throw new Error('INVALID_ROW_SET: iterator exceeds advertised size');
+    }
+    const key = iterator.next().value;
+    indices[position] = readRowKey(key);
+    nativeKeys?.push(key);
+    position += 1;
   }
-  return Float64Array.from(indices);
+  if (position !== indices.length) {
+    throw new Error('INVALID_ROW_SET: iterator does not match advertised size');
+  }
+  return indices;
 }
 
 /** Copy changed cells only; keep JS API objects out of the model and renderer. */
@@ -28,27 +42,29 @@ export function readBatch(
   data: dh.SubscriptionTableData,
   range: dh.RangeSet
 ): RowBatch {
-  const rowKeys = readKeys(range);
+  // Numeric getData arguments are int32, not arbitrary safe-integer row keys.
+  const nativeKeys: dh.LongWrapper[] = [];
+  const rowKeys = readKeys(range, nativeKeys);
   const columns = new Map<string, ColumnData>();
   for (const definition of data.columns) {
     const { name, type } = definition;
     let values: ColumnData;
     if (type === 'int') {
       values = Int32Array.from(
-        rowKeys,
+        nativeKeys,
         key => data.getData(key, definition) ?? -2147483648
       );
     } else if (type === 'double') {
       values = Float64Array.from(
-        rowKeys,
+        nativeKeys,
         key => data.getData(key, definition) ?? NaN
       );
     } else if (type === 'long') {
-      values = BigInt64Array.from(rowKeys, key =>
+      values = BigInt64Array.from(nativeKeys, key =>
         readLong(data.getData(key, definition) ?? '-9223372036854775808')
       );
     } else if (type === 'java.lang.String') {
-      values = Array.from(rowKeys, key => {
+      values = Array.from(nativeKeys, key => {
         const value: unknown = data.getData(key, definition);
         if (value !== null && typeof value !== 'string') {
           throw new Error(`INVALID_TABLE_SCHEMA: ${name} is not a string`);
@@ -80,7 +96,9 @@ export class JsApiDeltaSource implements DeltaSource {
   /** Borrow a table; closing the source does not close its owner's table. */
   constructor(
     private readonly api: JsApiEvents,
-    private readonly table: TableHandle
+    private readonly table: TableHandle,
+    private readonly monitor?: PerformanceMonitor,
+    private readonly updateIntervalMs = 1000
   ) {}
 
   /** Subscribe once, reporting disconnects and malformed updates explicitly. */
@@ -99,17 +117,34 @@ export class JsApiDeltaSource implements DeltaSource {
       onError(error instanceof Error ? error : new Error(String(error)));
     };
     try {
-      this.subscription = this.table.subscribe(this.table.columns);
+      if (
+        !Number.isSafeInteger(this.updateIntervalMs) ||
+        this.updateIntervalMs <= 0
+      ) {
+        throw new Error(
+          'INVALID_UPDATE_INTERVAL: expected positive integer milliseconds'
+        );
+      }
+      this.subscription = this.table.subscribe(
+        this.table.columns,
+        this.updateIntervalMs
+      );
       this.cleanup.push(
         this.subscription.addEventListener<dh.SubscriptionTableData>(
           this.api.Table.EVENT_UPDATED,
           ({ detail }) => {
             if (this.closed) return;
             try {
+              const start =
+                this.monitor?.enabled === true ? performance.now() : 0;
               if (this.initial) {
                 this.initial = false;
                 const rows = readBatch(detail, detail.fullIndex);
                 this.rowKeys = rows.rowKeys;
+                this.monitor?.record(
+                  'snapshot_decode',
+                  performance.now() - start
+                );
                 onUpdate({
                   type: 'snapshot',
                   rows,
@@ -118,6 +153,8 @@ export class JsApiDeltaSource implements DeltaSource {
                 const added = readBatch(detail, detail.added);
                 const modified = readBatch(detail, detail.modified);
                 const removed = readKeys(detail.removed);
+                const reconcileStart =
+                  this.monitor?.enabled === true ? performance.now() : 0;
                 const current = readKeys(detail.fullIndex);
                 const shifted = reconcileRowKeys(
                   this.rowKeys,
@@ -126,6 +163,14 @@ export class JsApiDeltaSource implements DeltaSource {
                   removed
                 );
                 this.rowKeys = current;
+                this.monitor?.record(
+                  'reconcile',
+                  performance.now() - reconcileStart
+                );
+                this.monitor?.record(
+                  'transport_decode',
+                  performance.now() - start
+                );
                 onUpdate({
                   type: 'delta',
                   added,

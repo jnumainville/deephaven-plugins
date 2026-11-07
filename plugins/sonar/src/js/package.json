@@ -13,6 +13,7 @@
     "dist"
   ],
   "scripts": {
+    "benchmark": "node ../../benchmark/driver.mjs",
     "build": "run-s build:*",
     "build:transpile": "tsc",
     "build:bundle": "vite build",

@@ -28,6 +28,25 @@ export function readLong(value: unknown): bigint {
 
 /** Guard the JS API's numeric physical-key boundary before any precision loss. */
 export function readRowKey(value: unknown): number {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value)) {
+      throw new Error(`UNSAFE_ROW_KEY: ${value}`);
+    }
+    return value;
+  }
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'asNumber' in value &&
+    typeof value.asNumber === 'function'
+  ) {
+    const numeric: unknown = value.asNumber();
+    // An out-of-safe-range int64 cannot round into the interior of the safe range.
+    if (typeof numeric !== 'number' || !Number.isSafeInteger(numeric)) {
+      throw new Error(`UNSAFE_ROW_KEY: ${String(value)}`);
+    }
+    return numeric;
+  }
   const exact = readLong(value);
   const key = Number(exact);
   if (!Number.isSafeInteger(key)) {

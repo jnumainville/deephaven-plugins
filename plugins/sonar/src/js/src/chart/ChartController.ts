@@ -3,32 +3,29 @@ import type { SonarModel } from '../model/SonarModel';
 import { getSharedDevice } from '../render/sharedDevice';
 import { WebGpuBackend } from '../render/WebGpuBackend';
 import { SonarRenderer, type ChartAxis } from '../render/SonarRenderer';
-import type { SonarTheme, Viewport } from '../render/Backend';
+import type { SonarTheme } from '../render/Backend';
 import type { Scalar } from '../render/values';
-import type { AxisChrome } from './Axes';
+import type { ChartChrome } from './Axes';
 import { axisTicks } from './ticks';
 import { observeTheme, resolveTheme } from './theme';
+import type { BenchmarkRequest } from '../model/PerformanceMonitor';
+import { FrameScheduler } from './FrameScheduler';
 
 export type TickFormatter = (axis: ChartAxis, value: Scalar) => string;
-
-/** DOM-only chrome snapshot, published only when labels, layout, or theme change. */
-export interface ChartChrome {
-  readonly width: number;
-  readonly height: number;
-  readonly axes: readonly AxisChrome[];
-  readonly viewport: Viewport;
-  readonly theme: SonarTheme;
-}
 
 /** Own browser scheduling, input and recovery above the DOM-free renderer boundary. */
 export class ChartController {
   private renderer?: SonarRenderer;
 
+  private backend?: WebGpuBackend;
+
+  private readonly scheduler = new FrameScheduler(() => this.draw());
+
+  private inputAt?: number;
+
   private readonly cleanup: (() => void)[] = [];
 
   private releaseDeviceEvents?: () => void;
-
-  private frame?: number;
 
   private closed = false;
 
@@ -56,7 +53,7 @@ export class ChartController {
     private readonly canvas: HTMLCanvasElement,
     private readonly model: Pick<
       SonarModel,
-      'spec' | 'arena' | 'keys' | 'subscribe'
+      'spec' | 'arena' | 'keys' | 'subscribe' | 'performance'
     >,
     private format: TickFormatter,
     private readonly publish: (chrome: ChartChrome) => void,
@@ -95,6 +92,7 @@ export class ChartController {
     element.addEventListener('pointercancel', this.pointerUp);
     element.addEventListener('lostpointercapture', this.pointerUp);
     element.addEventListener('dblclick', this.reset);
+    element.addEventListener('sonar:benchmark', this.benchmark);
     window.addEventListener('resize', this.invalidate);
     this.cleanup.push(() => {
       element.removeEventListener('wheel', this.wheel);
@@ -104,6 +102,7 @@ export class ChartController {
       element.removeEventListener('pointercancel', this.pointerUp);
       element.removeEventListener('lostpointercapture', this.pointerUp);
       element.removeEventListener('dblclick', this.reset);
+      element.removeEventListener('sonar:benchmark', this.benchmark);
       window.removeEventListener('resize', this.invalidate);
     });
     this.initialize();
@@ -139,6 +138,8 @@ export class ChartController {
         this.releaseDeviceEvents?.();
         this.renderer?.dispose();
         this.renderer = undefined;
+        this.backend = undefined;
+        this.scheduler.reset();
         if (this.recoveries >= 1) {
           this.fail(
             new Error(`DEVICE_LOST: ${info.message}; reopen the figure`)
@@ -168,6 +169,7 @@ export class ChartController {
         this.model.keys,
         backend
       );
+      this.backend = backend;
       this.dataDirty = true;
       this.invalidate();
     } catch (error) {
@@ -180,13 +182,11 @@ export class ChartController {
 
   /** Coalesce data, resize, input, and theme invalidations into one browser frame. */
   private invalidate = (): void => {
-    if (this.closed || this.frame !== undefined) return;
-    this.frame = requestAnimationFrame(this.draw);
+    this.scheduler.invalidate();
   };
 
   /** Flush deltas before drawing, then update DOM chrome only if its output changed. */
   private draw = (): void => {
-    this.frame = undefined;
     if (
       this.closed ||
       this.renderer === undefined ||
@@ -196,12 +196,17 @@ export class ChartController {
       return;
     }
     try {
+      const { performance: monitor } = this.model;
+      this.backend?.profile(monitor);
+      const started = monitor.enabled ? performance.now() : 0;
       if (this.themeDirty || this.theme === undefined) {
         this.theme = resolveTheme(this.element);
         this.themeDirty = false;
       }
       if (this.dataDirty) {
+        const syncAt = monitor.enabled ? performance.now() : 0;
         this.renderer.sync();
+        monitor.record('sync_upload', performance.now() - syncAt);
         this.dataDirty = false;
       }
       const ratio = window.devicePixelRatio || 1;
@@ -232,15 +237,53 @@ export class ChartController {
           theme: this.theme,
         });
       }
+      monitor.record('cpu_frame', performance.now() - started);
+      const { inputAt } = this;
+      const { generation: measurement } = monitor;
+      this.inputAt = undefined;
+      assertNotNull(this.backend, 'RENDERER_NOT_READY');
+      this.scheduler.submitted(
+        this.backend.completed(),
+        () => {
+          monitor.frame(measurement);
+          if (inputAt !== undefined) {
+            monitor.record(
+              'input_to_completion',
+              performance.now() - inputAt,
+              measurement
+            );
+          }
+        },
+        reason => {
+          this.fail(new Error(`GPU_COMPLETION_FAILED: ${String(reason)}`));
+        }
+      );
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)));
     }
   };
 
+  /** Answer explicit benchmark requests only when profiling is enabled. */
+  private benchmark = (event: Event): void => {
+    if (!this.model.performance.enabled || !(event instanceof CustomEvent)) {
+      return;
+    }
+    const { reset, read } = event.detail as BenchmarkRequest;
+    if (reset === true) this.model.performance.reset();
+    read(this.model.performance.snapshot(this.backend?.bytes));
+  };
+
   /** Zoom around the cursor; Shift limits x and Alt limits y without rewriting data. */
   private wheel = (event: WheelEvent): void => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.sonar-benchmark') !== null
+    ) {
+      return;
+    }
     const point = this.plotPoint(event.clientX, event.clientY);
     if (point === undefined) return;
+    if (this.model.performance.enabled) this.inputAt ??= performance.now();
     event.preventDefault();
     let unit = 1;
     if (event.deltaMode === 1) unit = 16;
@@ -257,6 +300,12 @@ export class ChartController {
 
   /** Capture a primary-button drag only inside the plot rectangle. */
   private pointerDown = (event: PointerEvent): void => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.sonar-benchmark') !== null
+    ) {
+      return;
+    }
     if (
       event.button !== 0 ||
       this.plotPoint(event.clientX, event.clientY) === undefined
@@ -282,6 +331,7 @@ export class ChartController {
       (event.clientY - this.drag.y) / viewport.height
     );
     this.drag = { ...this.drag, x: event.clientX, y: event.clientY };
+    if (this.model.performance.enabled) this.inputAt ??= performance.now();
     this.invalidate();
   };
 
@@ -329,7 +379,7 @@ export class ChartController {
     if (this.closed) return;
     this.closed = true;
     this.generation += 1;
-    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.scheduler.close();
     this.cleanup.forEach(remove => remove());
     this.releaseDeviceEvents?.();
     this.renderer?.dispose();

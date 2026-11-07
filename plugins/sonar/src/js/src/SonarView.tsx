@@ -30,7 +30,18 @@ export default function SonarView({
           widget.close();
           return;
         }
-        model = new SonarModel(api, widget);
+        const parameters = new URLSearchParams(window.location.search);
+        const benchmarking = parameters.has('sonarBenchmark');
+        const interval = benchmarking
+          ? parameters.get('sonarBenchmarkInterval')
+          : null;
+        model = new SonarModel(
+          api,
+          widget,
+          undefined,
+          interval === null ? undefined : Number(interval)
+        );
+        model.performance.enabled = benchmarking;
         const current = model;
         unsubscribe = model.subscribe(next => {
           setState(next);

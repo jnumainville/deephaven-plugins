@@ -8,6 +8,7 @@ import {
 } from '../transport/DeltaSource';
 import { joinInt64 } from './int64';
 import { remapRows } from './remapRows';
+import { SlotChanges } from './SlotChanges';
 
 export type NumericColumn = Int32Array | Float64Array | BigInt64Array;
 type NumericArray =
@@ -29,18 +30,6 @@ export interface ArenaChanges {
   readonly groups: ReadonlySet<string>;
 }
 
-/** Coalesce touched slots only, without scanning the arena's full capacity. */
-function ranges(slots: ReadonlySet<number>): SlotRange[] {
-  const sorted = [...slots].sort((a, b) => a - b);
-  const result: { start: number; end: number }[] = [];
-  for (const slot of sorted) {
-    const last = result[result.length - 1];
-    if (last !== undefined && last.end === slot) last.end += 1;
-    else result.push({ start: slot, end: slot + 1 });
-  }
-  return result;
-}
-
 /** Identify a logical row independently of physical keys, including its LOD. */
 function identity(batch: RowBatch, index: number): string {
   const layer = column(batch, 'Layer')[index];
@@ -59,10 +48,11 @@ function identity(batch: RowBatch, index: number): string {
       'INVALID_MARK_IDENTITY: expected layer, level and raw int32 words'
     );
   }
-  const rowId = joinInt64(high, low);
-  if (rowId === BigInt('-9223372036854775808')) {
+  if (high === -2147483648 && low === 0) {
     throw new Error('INVALID_MARK_IDENTITY: null row id');
   }
+  const numeric = high * 4294967296 + (low < 0 ? low + 4294967296 : low);
+  const rowId = Number.isSafeInteger(numeric) ? numeric : joinInt64(high, low);
   return `${layer}/${lod}/${rowId}`;
 }
 
@@ -72,7 +62,7 @@ function copyColumn<T extends number | bigint>(
   source: ArrayLike<T>,
   slots: readonly number[],
   added: Uint8Array,
-  dirty: Set<number>
+  dirty: SlotChanges
 ): void {
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i];
@@ -112,9 +102,9 @@ export class MarkArena {
 
   private nextSlot = 0;
 
-  private readonly dirty = new Map<string, Set<number>>();
+  private readonly dirty = new Map<string, SlotChanges>();
 
-  private readonly activeDirty = new Set<number>();
+  private readonly activeDirty = new SlotChanges();
 
   private readonly groupDirty = new Set<string>();
 
@@ -143,7 +133,7 @@ export class MarkArena {
     }
     for (const [name, ArrayType] of this.arrayTypes) {
       this.columns.set(name, new ArrayType(0));
-      this.dirty.set(name, new Set());
+      this.dirty.set(name, new SlotChanges());
     }
   }
 
@@ -246,17 +236,16 @@ export class MarkArena {
   takeChanges(): ArenaChanges {
     const columns = new Map<string, readonly SlotRange[]>();
     for (const [name, slots] of this.dirty) {
-      if (slots.size > 0) columns.set(name, ranges(slots));
-      slots.clear();
+      const dirty = slots.take();
+      if (dirty.length > 0) columns.set(name, dirty);
     }
     const result = {
       resized: this.resized,
       columns,
-      active: ranges(this.activeDirty),
+      active: this.activeDirty.take(),
       groups: new Set(this.groupDirty),
     };
     this.resized = false;
-    this.activeDirty.clear();
     this.groupDirty.clear();
     return result;
   }
@@ -339,16 +328,25 @@ export class MarkArena {
       }
       slots.push(slot);
     }
+    const contiguous =
+      slots.length > 0 &&
+      slots.every((slot, i) => added[i] !== 0 && slot === slots[0] + i);
     for (const [name, target] of this.columns) {
       const source = column(batch, name);
       const dirty = getOrThrow(this.dirty, name);
       if (target instanceof BigInt64Array && source instanceof BigInt64Array) {
-        copyColumn(target, source, slots, added, dirty);
+        if (contiguous) {
+          target.set(source, slots[0]);
+          dirty.addRange(slots[0], slots[0] + slots.length);
+        } else copyColumn(target, source, slots, added, dirty);
       } else if (
         !(target instanceof BigInt64Array) &&
         (source instanceof Int32Array || source instanceof Float64Array)
       ) {
-        copyColumn(target, source, slots, added, dirty);
+        if (contiguous) {
+          target.set(source, slots[0]);
+          dirty.addRange(slots[0], slots[0] + slots.length);
+        } else copyColumn(target, source, slots, added, dirty);
       } else {
         throw new Error(`INVALID_TABLE_SCHEMA: incompatible ${name} array`);
       }

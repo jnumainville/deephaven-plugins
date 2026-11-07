@@ -19,6 +19,17 @@ deltaSourceContract('JS API', () => {
 
 it('guards numeric physical keys before rounding and preserves int64 semantic values', () => {
   expect(readRowKey('9007199254740991')).toBe(Number.MAX_SAFE_INTEGER);
+  expect(
+    readRowKey({
+      asNumber: () => 123,
+      toString: () => {
+        throw new Error('Unnecessary long string allocation');
+      },
+    })
+  ).toBe(123);
+  expect(() =>
+    readRowKey({ asNumber: () => 2 ** 53, toString: () => '9007199254740993' })
+  ).toThrow('UNSAFE_ROW_KEY');
   expect(() => readRowKey('9007199254740992')).toThrow('UNSAFE_ROW_KEY');
   expect(() => readRowKey('-9007199254740992')).toThrow('UNSAFE_ROW_KEY');
   expect(() => readLong(Number.MAX_SAFE_INTEGER + 1)).toThrow('INVALID_INT64');
@@ -53,6 +64,7 @@ it('reads only added/modified cells, not every unchanged row or the rows accesso
   events.emit('updated', update);
   expect(update.getData).toHaveBeenCalledTimes(rows.columns.size * 2);
   expect(table.subscribe).toHaveBeenCalledTimes(1);
+  expect(table.subscribe).toHaveBeenCalledWith(table.columns, 1000);
   source.close();
   expect(subscription.close).toHaveBeenCalledTimes(1);
   expect(table.close).not.toHaveBeenCalled();
@@ -85,4 +97,23 @@ it('surfaces invalid update errors once and releases the subscription', () => {
   events.emit('updated', tableData(marks([{ id: BigInt(0), key: 2 ** 53 }])));
   expect(errors.mock.calls[0][0].message).toContain('UNSAFE_ROW_KEY');
   expect(subscription.close).toHaveBeenCalledTimes(1);
+});
+
+it('passes native long row keys to getData without its numeric int32 coercion', () => {
+  const rows = marks([{ id: BigInt(1), key: 2 ** 40 }]);
+  const data = tableData(rows);
+  const original = data.getData;
+  data.getData = jest.fn((key, definition) => {
+    if (typeof key === 'number') throw new Error('int32 row-key truncation');
+    return original(key, definition);
+  });
+  expect(readBatch(data, data.fullIndex)).toEqual(rows);
+});
+
+it('reports invalid update intervals before opening a subscription', () => {
+  const { table } = mockTable();
+  const error = jest.fn();
+  new JsApiDeltaSource(api, table, undefined, 0).start(jest.fn(), error);
+  expect(error.mock.calls[0][0].message).toContain('INVALID_UPDATE_INTERVAL');
+  expect(table.subscribe).not.toHaveBeenCalled();
 });

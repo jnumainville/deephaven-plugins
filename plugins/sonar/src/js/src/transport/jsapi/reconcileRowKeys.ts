@@ -10,18 +10,28 @@ export function reconcileRowKeys(
   added: Float64Array,
   removed: Float64Array
 ): RowKeyShifts {
-  const additions = new Set(added);
-  const removals = new Set(removed);
   const from: number[] = [];
   const to: number[] = [];
   let before = 0;
   let after = 0;
+  let addition = 0;
+  let removal = 0;
   while (before < previous.length || after < current.length) {
-    while (before < previous.length && removals.has(previous[before])) {
+    while (
+      before < previous.length &&
+      removal < removed.length &&
+      previous[before] === removed[removal]
+    ) {
       before += 1;
+      removal += 1;
     }
-    while (after < current.length && additions.has(current[after])) {
+    while (
+      after < current.length &&
+      addition < added.length &&
+      current[after] === added[addition]
+    ) {
       after += 1;
+      addition += 1;
     }
     if (before === previous.length && after === current.length) break;
     if (before === previous.length || after === current.length) {
@@ -33,6 +43,11 @@ export function reconcileRowKeys(
     }
     before += 1;
     after += 1;
+  }
+  if (addition !== added.length || removal !== removed.length) {
+    throw new Error(
+      'INVALID_ROW_SET: additions/removals are not ordered members of their row sets'
+    );
   }
   return { previous: Float64Array.from(from), current: Float64Array.from(to) };
 }

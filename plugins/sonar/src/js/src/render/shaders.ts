@@ -71,9 +71,9 @@ fn position(slot: u32) -> vec2<f32> {
 
 @vertex fn vertex(@builtin(vertex_index) vertexId: u32,
   @builtin(instance_index) instance: u32) -> Vertex {
-  let corners = array<vec2<f32>, 6>(
+  let corners = array<vec2<f32>, 4>(
     vec2<f32>(-1, -1), vec2<f32>(1, -1), vec2<f32>(-1, 1),
-    vec2<f32>(-1, 1), vec2<f32>(1, -1), vec2<f32>(1, 1));
+    vec2<f32>(1, 1));
   let corner = corners[vertexId];
   let pair = indices[instance];
   let start = position(pair.x);
@@ -83,6 +83,14 @@ fn position(slot: u32) -> vec2<f32> {
     validValue(xs[pair.y], frame.xType, frame.x) &&
     validValue(ys[pair.y], frame.yType, frame.y);
   var output: Vertex;
+  let margin = max(frame.radius, frame.width) + 1.0;
+  if !valid || max(start.x, end.x) < -margin ||
+    min(start.x, end.x) > frame.viewport.x + margin ||
+    max(start.y, end.y) < -margin ||
+    min(start.y, end.y) > frame.viewport.y + margin {
+    output.position = vec4<f32>(2, 2, 0, 1);
+    return output;
+  }
   var pixel: vec2<f32>;
   if frame.point != 0u {
     let radius = frame.radius + 1.0;

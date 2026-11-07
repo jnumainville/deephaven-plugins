@@ -1,4 +1,4 @@
-import { getOrThrow } from '@deephaven/utils';
+import { assertNotNull, getOrThrow } from '@deephaven/utils';
 import type { ArenaChanges, MarkArena } from '../model/MarkArena';
 import type { AxisScale } from './AxisScale';
 import type {
@@ -11,11 +11,15 @@ import type {
 import { GpuColumns } from './GpuColumns';
 import { MARK_SHADER } from './shaders';
 import { splitFloat, splitInteger } from './values';
+import { GroupGeometry } from './GroupGeometry';
+import { FrameTimer } from './FrameTimer';
+import type { PerformanceMonitor } from '../model/PerformanceMonitor';
 
 interface GroupResources {
   description: DrawGroup;
-  readonly indices: GPUBuffer;
+  readonly geometry: GroupGeometry;
   readonly uniform: GPUBuffer;
+  readonly data: ArrayBuffer;
   binding?: GPUBindGroup;
 }
 
@@ -71,7 +75,7 @@ function pipelineFor(
           },
         ],
       },
-      primitive: { topology: 'triangle-list' },
+      primitive: { topology: 'triangle-strip' },
     });
   };
   const pending = compile();
@@ -111,6 +115,10 @@ export class WebGpuBackend implements Backend {
   >();
 
   private disposed = false;
+
+  private timer?: FrameTimer;
+
+  private timedFrame = false;
 
   /** Initialize figure-owned buffers after obtaining the page's shared pipeline. */
   private constructor(
@@ -189,35 +197,29 @@ export class WebGpuBackend implements Backend {
         previous.description = description;
         continue;
       }
-      previous?.indices.destroy();
-      previous?.uniform.destroy();
-      this.groups.delete(description.id);
       const count = description.point
         ? description.slots.length
         : description.slots.length - 1;
-      if (count <= 0) continue;
-      const data = new Uint32Array(count * 2);
-      for (let i = 0; i < count; i += 1) {
-        data[i * 2] = description.slots[i];
-        data[i * 2 + 1] = description.slots[description.point ? i : i + 1];
+      if (count <= 0) {
+        previous?.geometry.dispose();
+        previous?.uniform.destroy();
+        this.groups.delete(description.id);
+        continue;
       }
-      if (data.byteLength > this.device.limits.maxStorageBufferBindingSize) {
-        throw new Error(
-          'VRAM_BUDGET: group geometry exceeds the GPU binding limit; use LOD'
-        );
-      }
-      const indices = this.device.createBuffer({
-        label: `Sonar group ${description.id}`,
-        size: data.byteLength,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      });
-      this.device.queue.writeBuffer(indices, 0, data);
-      const uniform = this.device.createBuffer({
-        label: `Sonar transform ${description.id}`,
-        size: 112,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      });
-      this.groups.set(description.id, { description, indices, uniform });
+      const group = previous ?? {
+        description,
+        geometry: new GroupGeometry(this.device, description.point),
+        uniform: this.device.createBuffer({
+          label: `Sonar transform ${description.id}`,
+          size: 112,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        }),
+        data: new ArrayBuffer(112),
+        binding: undefined,
+      };
+      if (group.geometry.update(description.slots)) group.binding = undefined;
+      group.description = description;
+      this.groups.set(description.id, group);
     }
   }
 
@@ -234,7 +236,9 @@ export class WebGpuBackend implements Backend {
     }
     if (width <= 0 || height <= 0) return;
     const encoder = this.device.createCommandEncoder({ label: 'Sonar frame' });
+    this.timedFrame = this.timer !== undefined;
     const pass = encoder.beginRenderPass({
+      timestampWrites: this.timer?.writes(),
       colorAttachments: [
         {
           view: this.context.getCurrentTexture().createView(),
@@ -271,17 +275,18 @@ export class WebGpuBackend implements Backend {
       for (const group of this.groups.values()) {
         if (group.description.layer !== layer.layer) continue;
         if (group.binding === undefined) {
+          assertNotNull(group.geometry.buffer, 'GEOMETRY_NOT_ALLOCATED');
           group.binding = this.device.createBindGroup({
             layout: this.pipeline.getBindGroupLayout(0),
             entries: [
               { binding: 0, resource: { buffer: bindings.x } },
               { binding: 1, resource: { buffer: bindings.y } },
-              { binding: 2, resource: { buffer: group.indices } },
+              { binding: 2, resource: { buffer: group.geometry.buffer } },
               { binding: 3, resource: { buffer: group.uniform } },
             ],
           });
         }
-        const data = new ArrayBuffer(112);
+        const { data } = group;
         const floats = new Float32Array(data);
         const integers = new Uint32Array(data);
         writeAxis(floats, integers, 0, x);
@@ -304,15 +309,11 @@ export class WebGpuBackend implements Backend {
         integers[26] = group.description.point ? 1 : 0;
         this.device.queue.writeBuffer(group.uniform, 0, data);
         pass.setBindGroup(0, group.binding);
-        pass.draw(
-          6,
-          group.description.point
-            ? group.description.slots.length
-            : group.description.slots.length - 1
-        );
+        group.geometry.draw(pass);
       }
     }
     pass.end();
+    this.timer?.resolve(encoder);
     this.device.queue.submit([encoder.finish()]);
   }
 
@@ -321,12 +322,39 @@ export class WebGpuBackend implements Backend {
     if (this.disposed) return;
     this.disposed = true;
     this.groups.forEach(group => {
-      group.indices.destroy();
+      group.geometry.dispose();
       group.uniform.destroy();
     });
     this.groups.clear();
     this.columns.dispose();
     this.bindings.clear();
+    this.timer?.dispose();
     this.context.unconfigure();
+  }
+
+  /** Backpressure the browser scheduler against completed GPU work, not submissions. */
+  completed(): Promise<void> {
+    return this.timedFrame && this.timer !== undefined
+      ? this.timer.completed()
+      : this.device.queue.onSubmittedWorkDone();
+  }
+
+  /** Enable timestamp allocation only while the opt-in profiler is active. */
+  profile(monitor: PerformanceMonitor): void {
+    if (monitor.enabled && this.device.features.has('timestamp-query')) {
+      this.timer ??= new FrameTimer(this.device, monitor);
+    } else {
+      this.timer?.dispose();
+      this.timer = undefined;
+    }
+  }
+
+  /** Report live buffer ownership; swapchain/driver allocations are not observable. */
+  get bytes(): number {
+    let { bytes } = this.columns;
+    for (const group of this.groups.values()) {
+      bytes += group.geometry.capacity * 8 + 112;
+    }
+    return bytes + (this.timer?.bytes ?? 0);
   }
 }

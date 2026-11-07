@@ -17,7 +17,11 @@ export function getSharedDevice(gpu?: GPU): Promise<GPUDevice> {
     if (adapter === null) {
       throw new Error('WEBGPU_UNAVAILABLE: no compatible GPU adapter');
     }
-    const device = await adapter.requestDevice();
+    const device = await adapter.requestDevice({
+      requiredFeatures: adapter.features.has('timestamp-query')
+        ? ['timestamp-query']
+        : [],
+    });
     device.lost.then(() => {
       if (devices.get(gpu) === pending) devices.delete(gpu);
     });

@@ -55,11 +55,17 @@ export function validateBatch(batch: RowBatch): void {
       throw new Error(`INVALID_BATCH: ${name} length does not match row keys`);
     }
   }
-  const seen = new Set<number>();
-  for (const key of batch.rowKeys) {
-    if (!Number.isSafeInteger(key) || seen.has(key)) {
+  let seen: Set<number> | undefined;
+  let previous = -Infinity;
+  for (let i = 0; i < batch.rowKeys.length; i += 1) {
+    const key = batch.rowKeys[i];
+    if (seen === undefined && key <= previous) {
+      seen = new Set(batch.rowKeys.subarray(0, i));
+    }
+    if (!Number.isSafeInteger(key) || seen?.has(key) === true) {
       throw new Error(`INVALID_BATCH: unsafe or duplicate row key ${key}`);
     }
-    seen.add(key);
+    seen?.add(key);
+    previous = key;
   }
 }

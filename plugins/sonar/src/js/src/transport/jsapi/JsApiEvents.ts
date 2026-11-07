@@ -18,7 +18,10 @@ export type SubscriptionHandle = Pick<
 /** A borrowed native table, narrowed to the operations used by this transport. */
 export interface TableHandle {
   readonly columns: dh.Column[];
-  subscribe: (columns: dh.Column[]) => SubscriptionHandle;
+  subscribe: (
+    columns: dh.Column[],
+    updateIntervalMs?: number
+  ) => SubscriptionHandle;
   addEventListener: dh.Table['addEventListener'];
   close: () => void;
 }

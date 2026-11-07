@@ -142,7 +142,9 @@ generated LOD remain later PRs.
 - [render/](src/js/src/render/) is DOM-free. `SonarRenderer` resolves groups,
   cached block extrema, category ordering, named axes, and view transforms.
   `WebGpuBackend` owns persistent column/index/uniform buffers. Ticks upload
-  changed coordinate ranges; value-only changes retain group geometry.
+  changed coordinate ranges; rolling windows append to reusable circular group
+  geometry instead of rebuilding every trace's index buffer. Reorders fall back
+  to a correct rewrite; value-only changes retain geometry.
   Zoom/pan change uniforms, not coordinate payloads.
 - One `GPUDevice` and compiled pipeline are shared across figures. Closing a
   chart releases its buffers, not that device. Device loss gets one recovery;
@@ -150,6 +152,8 @@ generated LOD remain later PRs.
   produce explicit errors. Terminal widget errors close its transport resources.
 - [chart/](src/js/src/chart/) owns DOM axes, user formatting, CSS, resize,
   pointer input, and coalesced frame scheduling; idle charts have no frame loop.
+  At most one frame is in flight; newer input replaces pending work instead of
+  building a queue of stale zoom frames.
   Wheel zooms around the cursor (Shift: x only, Alt: y only); drag pans;
   double-click restores autorange. Manual domains survive ticking updates.
 - Linear, log, temporal, and categorical axes are supported. Nanosecond/int64
@@ -183,6 +187,99 @@ its ten-color fallback palette. Fonts inherit `--font-family-sans-serif`;
 `--sn-font` overrides the complete font shorthand. Ancestor class/style and stylesheet changes schedule
 the next frame; generated chart chrome does not trigger a render-feedback loop.
 
+## End-to-end benchmarks
+
+Build/install the plugin first, then run from the activated repository environment:
+
+```sh
+npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
+  --scenario line_by --rows 1000000 --groups 40 --rate 10000 --headed
+npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
+  --scenario scatter_1m --headed
+node --test plugins/sonar/benchmark/compare.test.mjs
+```
+
+The driver starts and stops its own loopback server (port 10025), opens the
+**installed widget**, and repeatedly zooms while real engine updates continue.
+`line_by` and `churn` retain the latest requested rows; `append_only` grows;
+`scatter_1m` defaults to a static million-row scatter. Rates must be divisible
+by ten. The benchmark engine explicitly uses 100 ms update cycles; it does not
+reconfigure another server.
+
+- `--headed` enables native GPU testing where headless Chromium exposes only
+  SwiftShader. Hardware runs reject software adapters. `--software` explicitly
+  opts into software rendering; these results cannot certify hardware targets.
+- `--seconds`, `--port`, `--output`, and `--startup-timeout` control duration,
+  ownership, JSON location, and bounded startup waiting (default 180 seconds).
+  Relative output paths are relative to the command's working directory.
+- `--interval` experiments with native subscription batching, default 1000 ms.
+  This preserves the JS API's existing cadence. Shorter is **not automatically
+  faster**: every update still scans the complete physical-key index.
+- Results default to [benchmark/results/](benchmark/results/), with workload,
+  CPU/browser/adapter/server metadata, stage percentiles, errors, and two
+  distinct startup measurements. The JSON format is version 2. Implementation
+  metadata records the installed Python plugin version and local built JS bundle
+  SHA-256; rebuild/reinstall before measuring so that bundle matches the server.
+
+| JSON field | Meaning |
+| --- | --- |
+| `metrics.fps` | GPU-completed frames per second, not rAF cadence |
+| `metrics.stages.cpu_frame` | CPU draw preparation, including sync/upload when required |
+| `metrics.gpu_ms_per_frame` | Optional timestamp-query render-pass duration; otherwise null |
+| `metrics.ingest_rows_per_s` | Applied added/modified rows per second; excludes snapshots |
+| `metrics.stages.transport_decode` | Changed-cell copying **and** full-index reconciliation |
+| `metrics.stages.reconcile` | Subset of transport cost: full-index read and survivor matching |
+| `metrics.stages.arena_apply` / `sync_upload` | Storage/topology and GPU synchronization costs |
+| `metrics.stages.input_to_completion` | Handled input to GPU completion, not display presentation |
+| `startup.first_paint_ms` | Model construction to first GPU-completed data frame |
+| `startup.figure_open_to_completed_ms` | Console assignment to observed first completed frame |
+| `metrics.vram_mb` | Owned GPU buffer MiB; excludes swapchain, textures, and driver memory |
+| `interaction` | Browser rAF cadence/gaps and main-thread long tasks during zoom |
+
+Percentiles retain at most 4096 timing samples; aggregate counts, means, and
+maxima cover the whole measurement window. Picking remains unimplemented
+(`pick_ms: null`). Ingestion totals can include queued source updates crossing
+the measurement boundary; they are not a source-generation-rate certificate.
+
+The chart's **Performance** button enables the live HUD and profiling. Closing
+it stops polling and restores the previous profiling state. Startup latency is
+unavailable if profiling began after first paint. Add `?sonarBenchmark=1` to the
+IDE URL to profile startup as well; `sonar:benchmark` provides a narrow DOM
+read/reset hook, not the planned general figure-inspection API.
+
+### Regression gates versus performance targets
+
+```sh
+npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
+  --compare /absolute/baseline.json /absolute/candidate.json
+```
+
+Comparison requires identical workloads and environments. It fails above 20%
+CPU-frame cost increase or ingestion throughput decrease; static scenarios skip
+the ingestion gate. [Benchmark CI](../../.github/workflows/benchmark-sonar.yml)
+runs real million-row line/scatter widgets on explicitly labeled software
+rendering, measures for 60 seconds, and compares against the previous successful
+main-branch baseline. The first run calibrates; PR runs never promote a baseline.
+Local end-to-end scenarios are verified; the GitHub workflow itself has not yet
+been executed.
+
+`--assert-targets` is separate: it requires the **exact** 10M-row/200-group/
+100k-row/s `line_by` workload at 60 completed fps, CPU <= 4 ms, ingestion >= 100k
+rows/s, or a static 1M-row scatter with observed first paint below 500 ms.
+Smaller workloads and software adapters cannot pass this certification.
+
+**These hardware targets remain unmet/unverified.** Apple M1 Max (Metal) testing
+of 1M rows, 40 traces, 10k rows/s and concurrent zoom measured approximately
+44-50 completed fps, 4-5 ms GPU time and 0.75-0.9 ms mean CPU frame time, but roughly
+200–370 ms main-thread update stalls and ~25-26 s initial load. A 250 ms subscription interval
+fell to ~2.5 fps because full-index scans and startup backlog overwhelmed the
+browser. Native event data cannot safely be retained for deferred cell reads.
+Static native 1M scatter zoom reached about 77 fps, but first paint took 20.4 s;
+the strict 500 ms startup gate correctly failed.
+PR4 therefore keeps the correct public-API transport and documents its limit;
+shift-aware/off-main-thread transport and progressive loading remain follow-up
+work, not claimed renderer improvements.
+
 ## Development
 
 From the activated repository environment:
@@ -214,7 +311,9 @@ row-key reconciliation, network throughput, rendering, or frame rate.
 
 Standalone Playwright tests exercise real WebGPU pixels, grouped ticking lines,
 precise integer/time and large-offset double coordinates, unavailable WebGPU,
-zoom/pan/reset, resize, CSS invalidation, and device recovery. They run against
+zoom/pan/reset, resize, CSS invalidation, device recovery, GPU profiling during
+ticks/zoom, and circular rolling geometry against fresh-buffer reference pixels.
+They run against
 a dedicated Vite fixture, not a live engine.
 
 The opt-in raw-renderer measurement is:
@@ -228,7 +327,8 @@ SONAR_HARDWARE_GPU=1 SONAR_PERFORMANCE=1 \
 It defaults to 10 million rows/200 groups (`SONAR_ROWS` overrides rows), gates
 60 completed frames/s and approximately 10k modified rows/s, and rejects software
 adapters before allocating that workload. It is not PR 4's end-to-end benchmark.
-Native hardware was unavailable during PR 3 validation: even unforced Chromium
-reported SwiftShader. An earlier 1M-row software run measured 0.061 fps and
+Headless native hardware was unavailable during PR 3 validation: unforced
+headless Chromium reported SwiftShader. PR4 found native Metal in headed Chrome.
+An earlier 1M-row software run measured 0.061 fps and
 19.6 s initialization; this is **not** evidence that the hardware target is met.
 The 10M-row/60fps acceptance item remains unverified.

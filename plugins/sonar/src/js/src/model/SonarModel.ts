@@ -11,6 +11,7 @@ import type {
 } from '../transport/jsapi/JsApiEvents';
 import { KeyIndex } from './KeyIndex';
 import { MarkArena } from './MarkArena';
+import { PerformanceMonitor } from './PerformanceMonitor';
 
 type SourceFactory = (table: TableHandle) => DeltaSource;
 
@@ -79,6 +80,8 @@ export class SonarModel {
 
   readonly keys = new KeyIndex();
 
+  readonly performance = new PerformanceMonitor();
+
   private readonly listeners = new Set<(state: ModelState) => void>();
 
   private readonly tables = new Set<TableHandle>();
@@ -103,9 +106,13 @@ export class SonarModel {
   constructor(
     private readonly api: JsApiEvents,
     private readonly widget: WidgetHandle,
-    makeSource?: SourceFactory
+    makeSource?: SourceFactory,
+    updateIntervalMs = 1000
   ) {
-    this.makeSource = makeSource ?? (table => new JsApiDeltaSource(api, table));
+    this.makeSource =
+      makeSource ??
+      (table =>
+        new JsApiDeltaSource(api, table, this.performance, updateIntervalMs));
   }
 
   /** Subscribe to status/data notifications; returns explicit listener cleanup. */
@@ -295,8 +302,19 @@ export class SonarModel {
   /** Apply a transport update and notify consumers once for the completed batch. */
   private apply(name: 'marks' | 'keys', update: TableUpdate): void {
     assertNotNull(this.arena, 'MODEL_LIFECYCLE: arena not initialized');
-    if (name === 'marks') this.arena.apply(update);
-    else this.keys.apply(update);
+    if (name === 'marks') {
+      const start = this.performance.enabled ? performance.now() : 0;
+      this.arena.apply(update);
+      this.performance.record(
+        update.type === 'snapshot' ? 'snapshot_apply' : 'arena_apply',
+        performance.now() - start
+      );
+      if (update.type === 'delta') {
+        this.performance.ingested(
+          update.added.rowKeys.length + update.modified.rowKeys.length
+        );
+      }
+    } else this.keys.apply(update);
     this.loaded.add(name);
     this.publish({
       status: this.loaded.size === 2 ? 'ready' : 'loading',

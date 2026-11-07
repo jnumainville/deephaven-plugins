@@ -1,0 +1,134 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compare, assertTargets } from './compare.mjs';
+
+/** Produce comparable recorded metrics, not a fabricated hardware performance baseline. */
+function result(cpu = 2, ingest = 10000) {
+  return {
+    version: 2,
+    workload: {
+      scenario: 'line_by',
+      rows: 1000000,
+      groups: 20,
+      rate: 10000,
+      seconds: 10,
+      software: true,
+      interval: 1000,
+    },
+    environment: { adapter: 'software' },
+    metrics: {
+      stages: { cpu_frame: { mean_ms: cpu } },
+      ingest_rows_per_s: ingest,
+    },
+  };
+}
+
+test('gates 20% CPU and ingestion regressions in the correct directions', () => {
+  assert.equal(compare(result(), result(2.39, 8100)).passed, true);
+  assert.equal(compare(result(), result(2.4, 8000)).passed, true);
+  assert.equal(compare(result(), result(2.5)).passed, false);
+  assert.equal(compare(result(), result(1, 7900)).passed, false);
+});
+
+test('rejects missing measurements and incomparable workloads/environments', () => {
+  assert.throws(
+    () =>
+      compare(result(), { ...result(), environment: { adapter: 'different' } }),
+    /INCOMPARABLE/
+  );
+  assert.throws(
+    () =>
+      compare(result(), {
+        ...result(),
+        workload: { ...result().workload, rows: 20 },
+      }),
+    /INCOMPARABLE/
+  );
+  assert.throws(() => compare(result(), result(0, 0)), /MISSING/);
+  assert.throws(
+    () => compare({ ...result(), version: 1 }, result()),
+    /INCOMPARABLE/
+  );
+  assert.throws(() => compare(result(), result(), -1), /INVALID_TOLERANCE/);
+  const staticResult = {
+    ...result(),
+    workload: { ...result().workload, rate: 0 },
+  };
+  assert.equal(compare(staticResult, staticResult).passed, true);
+});
+
+test('absolute hardware gates reject proxy workloads and exact threshold failures', () => {
+  const native = {
+    ...result(),
+    environment: { adapter: { vendor: 'apple', architecture: 'metal-3' } },
+    workload: {
+      ...result().workload,
+      rows: 10000000,
+      groups: 200,
+      rate: 100000,
+      software: false,
+    },
+    metrics: { ...result(4, 100000).metrics, fps: 60 },
+  };
+  assert.doesNotThrow(() => assertTargets(native));
+  assert.throws(
+    () =>
+      assertTargets({
+        ...native,
+        metrics: {
+          ...native.metrics,
+          stages: { cpu_frame: { mean_ms: 4.01 } },
+        },
+      }),
+    /TARGET_FAILED/
+  );
+  assert.throws(
+    () =>
+      assertTargets({ ...native, metrics: { ...native.metrics, fps: 59.99 } }),
+    /TARGET_FAILED/
+  );
+  assert.throws(
+    () =>
+      assertTargets({
+        ...native,
+        metrics: { ...native.metrics, ingest_rows_per_s: 99999 },
+      }),
+    /TARGET_FAILED/
+  );
+  assert.throws(
+    () =>
+      assertTargets({
+        ...native,
+        workload: { ...native.workload, rows: 1000000 },
+      }),
+    /INVALID_TARGET_WORKLOAD/
+  );
+  assert.throws(
+    () =>
+      assertTargets({
+        ...native,
+        workload: { ...native.workload, software: true },
+      }),
+    /HARDWARE_GPU_REQUIRED/
+  );
+  const scatter = {
+    ...native,
+    workload: {
+      ...native.workload,
+      scenario: 'scatter_1m',
+      rows: 1000000,
+      groups: 1,
+      rate: 0,
+    },
+    startup: { figure_open_to_completed_ms: 499 },
+  };
+  assert.doesNotThrow(() => assertTargets(scatter));
+  assert.throws(
+    () =>
+      assertTargets({
+        ...scatter,
+        startup: { figure_open_to_completed_ms: 500 },
+      }),
+    /TARGET_FAILED/
+  );
+});

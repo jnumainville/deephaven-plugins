@@ -6,6 +6,15 @@ export interface AxisChrome extends ChartAxis {
   readonly ticks: readonly Tick[];
 }
 
+/** DOM chrome snapshot, published only when labels, layout, or theme change. */
+export interface ChartChrome {
+  readonly width: number;
+  readonly height: number;
+  readonly axes: readonly AxisChrome[];
+  readonly viewport: Viewport;
+  readonly theme: SonarTheme;
+}
+
 /** Render bounded DOM labels/grid chrome above the WebGPU mark canvas. */
 export default function Axes({
   axes,

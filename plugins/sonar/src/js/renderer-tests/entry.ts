@@ -6,15 +6,14 @@ import { validateSpec } from '../src/spec/validateSpec';
 import { SonarRenderer } from '../src/render/SonarRenderer';
 import { WebGpuBackend } from '../src/render/WebGpuBackend';
 import { getSharedDevice } from '../src/render/sharedDevice';
-import {
-  ChartController,
-  type ChartChrome,
-} from '../src/chart/ChartController';
+import { ChartController } from '../src/chart/ChartController';
+import type { ChartChrome } from '../src/chart/Axes';
 import type { ModelState } from '../src/model/SonarModel';
 import type { RowBatch, ColumnData } from '../src/transport/DeltaSource';
 import type { SonarTheme } from '../src/render/Backend';
 import { splitInteger } from '../src/render/values';
 import chartStyles from '../src/chart/SonarChart.css?inline';
+import { PerformanceMonitor } from '../src/model/PerformanceMonitor';
 
 export { getSharedDevice };
 export { resolveTheme } from '../src/chart/theme';
@@ -28,6 +27,8 @@ export interface SceneOptions {
   doubleOrigin?: number;
   log?: boolean;
   nullMiddle?: boolean;
+  rolling?: boolean;
+  profiling?: boolean;
 }
 
 /** Build production-shaped rows without depending on Jest or a running engine. */
@@ -48,18 +49,21 @@ function batch(
   const group = new BigInt64Array(count);
   for (let i = 0; i < count; i += 1) {
     const index = start + i;
-    const position = index % perGroup;
+    const position =
+      options.rolling === true ? Math.floor(index / groups) : index % perGroup;
+    const groupIndex =
+      options.rolling === true ? index % groups : Math.floor(index / perGroup);
     const words = splitInteger(BigInt(options.origin ?? 0) + BigInt(position));
     [high[i], low[i]] = words;
     x[i] = (options.doubleOrigin ?? 0) + position * 0.125;
     y[i] =
       options.log === true
         ? 10 ** ((position / Math.max(1, perGroup - 1)) * 2)
-        : Math.sin(position * 0.035 + tick) + Math.floor(index / perGroup) * 3;
+        : Math.sin(position * 0.035 + tick) + groupIndex * 3;
     if (options.nullMiddle === true && position === Math.floor(perGroup / 2)) {
       y[i] = NaN;
     }
-    group[i] = BigInt(Math.floor(index / perGroup) + 1);
+    group[i] = BigInt(groupIndex + 1);
   }
   const columns = new Map<string, ColumnData>([
     ['Layer', new Int32Array(count)],
@@ -82,6 +86,8 @@ function batch(
 
 /** Provide the same observable model surface used by the real chart controller. */
 export class SceneModel {
+  readonly performance = new PerformanceMonitor();
+
   readonly arena: MarkArena;
 
   readonly keys = new KeyIndex();
@@ -90,8 +96,12 @@ export class SceneModel {
 
   private readonly listeners = new Set<(state: ModelState) => void>();
 
+  private nextRow: number;
+
   /** Seed grouped data and its dictionary using the Python golden contract. */
   constructor(readonly options: SceneOptions) {
+    this.performance.enabled = options.profiling === true;
+    this.nextRow = options.rows ?? 300;
     const value = validateSpec(JSON.parse(JSON.stringify(golden.spec)));
     this.spec = {
       ...value,
@@ -176,6 +186,26 @@ export class SceneModel {
       modified: batch(this.spec, this.options, 0, count, phase),
       removed: new Float64Array(),
     });
+    this.notify();
+  }
+
+  /** Append grouped rows while removing the oldest window, preserving surviving slots. */
+  roll(count: number): void {
+    this.arena.apply({
+      type: 'delta',
+      added: batch(this.spec, this.options, this.nextRow, count),
+      modified: batch(this.spec, this.options, 0, 0),
+      removed: Float64Array.from(
+        { length: count },
+        (_, i) => this.nextRow - (this.options.rows ?? 300) + i
+      ),
+    });
+    this.nextRow += count;
+    this.notify();
+  }
+
+  /** Publish the same ready-state notification after either synthetic delta shape. */
+  private notify(): void {
     for (const listener of this.listeners) {
       listener({
         status: 'ready',
@@ -237,6 +267,36 @@ export async function scene(options: SceneOptions = {}): Promise<{
   renderer.draw(800, 500, 1, theme);
   await device.queue.onSubmittedWorkDone();
   return { device, model, renderer, backend, canvas, errors };
+}
+
+/** Build fresh GPU buffers as a visual reference for incrementally maintained geometry. */
+export async function reference(
+  current: Awaited<ReturnType<typeof scene>>
+): Promise<{
+  canvas: HTMLCanvasElement;
+  renderer: SonarRenderer;
+}> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 800;
+  canvas.height = 500;
+  document.body.append(canvas);
+  const context = canvas.getContext('webgpu');
+  if (context === null) throw new Error('WEBGPU_UNAVAILABLE');
+  const backend = await WebGpuBackend.create(
+    current.device,
+    context,
+    navigator.gpu.getPreferredCanvasFormat()
+  );
+  const renderer = new SonarRenderer(
+    current.model.spec,
+    current.model.arena,
+    current.model.keys,
+    backend
+  );
+  renderer.sync();
+  renderer.draw(800, 500, 1, theme);
+  await current.device.queue.onSubmittedWorkDone();
+  return { canvas, renderer };
 }
 
 /** Exercise real browser input/theme/device lifecycle without a Deephaven server. */
