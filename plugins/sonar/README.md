@@ -202,6 +202,75 @@ decoding is cached; SVG work is deferred until a custom symbol is requested.
 `class_name` styles the chart root; `class_names` currently supports `axes` and
 `colorbar`. Tooltip/legend classes take effect when those components arrive.
 
+### Group styling controls
+
+`by` defines trace boundaries. `by_style` chooses which channels automatically
+distinguish those traces: default `["color"]`, or for example
+`["color", "symbol"]`. `by_style=[]` disables automatic differentiation; groups
+still exist and explicit styles/maps/sequences still work. Automatic assignments
+use the complete typed group identity, remaining stable through ticks, filtering
+and reload. They do not assign separate channels to individual `by` dimensions.
+Finite palettes/sequences can repeat styles across different groups.
+
+`style_map=table` manages multiple styles together, keyed by the original typed
+`by` columns. It joins once into group metadata; duplicate keys and incompatible
+column types fail explicitly. Include any nonempty subset of `color`, `size`,
+`opacity`, `symbol`, `line_width`, and `line_dash`. Unspecified/null values fall
+through, and deleting a mapping restores underlying styles.
+
+```python
+from deephaven import empty_table, input_table, dtypes
+import deephaven.plot.sonar as sn
+
+data = empty_table(90).update(
+    [
+        "X=(double)(ii / 3)",
+        "Sym=ii % 3 == 0 ? `A` : ii % 3 == 1 ? `B` : `C`",
+        "Y=2.0 + 3.0 * (ii % 3) + sin(X / 5.0)",
+    ]
+)
+styles = input_table(
+    {
+        "Sym": dtypes.string,
+        "color": dtypes.string,
+        "size": dtypes.double,
+        "opacity": dtypes.double,
+    },
+    key_cols="Sym",
+)
+grouped = sn.scatter(
+    data,
+    "X",
+    "Y",
+    by="Sym",
+    by_style=["color", "symbol"],
+    style_map=styles,
+)
+styles.add(
+    empty_table(1).update(["Sym=`A`", "color=`tomato`", "size=5.0", "opacity=0.8"])
+)
+```
+
+Edit the exposed input table to update several styles in one engine operation.
+Invalid live style values (such as misspelled CSS colors) show an error without
+closing subscriptions. Correct the value in the same input table to recover;
+the chart retains its zoom. Invalid CSS theme values likewise recover after a
+CSS correction. GPU/device and transport failures retain their terminal handling.
+No figure resend, mark-data changes, per-row style buffer, or extra subscription
+is needed. Ordered group rules beat Table outputs; Table outputs beat row/literal
+styles; explicit encodings, group dict maps, literals, sequences and defaults beat
+automatic assignments. Overlapping unified and per-channel **Table** maps are
+rejected; non-overlapping Table maps and dict maps may coexist.
+`update_layers(style_map=None)` returns a new figure without the unified map.
+
+Opt-in automatic defaults: symbols `circle/square/diamond/triangle/cross/x`;
+dash patterns `solid/dash/dot/dashdot`; widths `1.5/3/4.5` CSS pixels; radii
+`3/5/7/9` CSS pixels; opacity `1/0.75/0.5`. Color uses the inherited palette.
+Explicit `*_sequence` keeps its existing first-seen ordering.
+Only requested group-style outputs become `Style_*` fields in `keys`, padded
+with nulls where other layers do not use them. Automatic styles need no fields.
+Saved PR6 specs with the older full style schema remain supported.
+
 ## Transport v1
 
 The [JSON Schema](src/deephaven/plot/sonar/schema/sonar-spec.v1.json) and
@@ -365,7 +434,9 @@ by ten. The benchmark engine explicitly uses 100 ms update cycles; it does not
 reconfigure another server.
 `ohlc_stream`, `heatmap_tick`, `histogram_tick`, and `bar_tick` exercise the
 additional marks. `styling_tick` exercises ticking numeric color, size, opacity
-and colorbar chrome through the installed plugin. For aggregated scenarios, the requested source row rate is
+and colorbar chrome; `group_style_tick` exercises a unified multi-style ticking
+Table map and automatic group symbols through the installed plugin.
+For aggregated scenarios, the requested source row rate is
 not the measured number of resulting marks applied by the client.
 
 - `--headed` enables native GPU testing where headless Chromium exposes only

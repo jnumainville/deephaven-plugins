@@ -64,6 +64,8 @@ def constructors() -> str:
             "    columns: Sequence[str] | None = None,",
             "    row_id: str | None = None,",
             "    axes: Mapping[str, Axis | dict[str, Json]] | None = None,",
+            "    style_map: Table | None = None,",
+            "    by_style: Sequence[str] | None = None,",
             *[
                 f"    {channel}{suffix}: {'Json | Table' if suffix == '_map' else 'Json'} = None,"
                 for channel in styles.STYLE_CHANNELS
@@ -84,6 +86,8 @@ def constructors() -> str:
             "        columns: Column names for NumPy input.",
             "        row_id: Optional unique long identity column; otherwise engine-assigned.",
             "        axes: Named axis definitions.",
+            "        style_map: Live Table keyed by by columns with registered style outputs.",
+            "        by_style: Automatic group style channels; omitted means color, [] disables.",
             *[
                 f"        {channel}{suffix}: {descriptor.description if not suffix else 'Optional ' + suffix[1:] + ' configuration for ' + channel + '.'}"
                 for channel, descriptor in styles.STYLE_CHANNELS.items()
@@ -95,6 +99,8 @@ def constructors() -> str:
             "        An immutable figure with lazily materialized marks and keys tables.",
             '    """',
             "    styling: dict[str, Option] = {",
+            '        "style_map": style_map,',
+            '        "by_style": list(by_style) if by_style is not None else None,',
             *[
                 f'        "{channel}{suffix}": {channel}{suffix},'
                 for channel in styles.STYLE_CHANNELS

@@ -65,6 +65,7 @@ class Source:
     original: object
     style_maps: Mapping[str, Table] = field(default_factory=dict)
     style_columns: Mapping[str, str] = field(default_factory=dict)
+    style_map: Table | None = None
 
 
 def _static(source: SourceInput, columns: Sequence[str] | None) -> Table:

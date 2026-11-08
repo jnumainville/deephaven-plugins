@@ -22,6 +22,16 @@ export const STYLE_NAMES = [
 export type StyleName = (typeof STYLE_NAMES)[number];
 export type StyleValue = string | number | undefined;
 
+const GROUP_SEQUENCES: Partial<
+  Record<StyleName, readonly (string | number)[]>
+> = {
+  symbol: ['circle', 'square', 'diamond', 'triangle', 'cross', 'x'],
+  line_dash: ['solid', 'dash', 'dot', 'dashdot'],
+  line_width: [1.5, 3, 4.5],
+  size: [3, 5, 7, 9],
+  opacity: [1, 0.75, 0.5],
+};
+
 /** Incremental per-layer style domains and lookups; no DOM or engine subscriptions. */
 export class StyleEncoding {
   readonly bounds = new Map<string, BoundsIndex>();
@@ -52,6 +62,19 @@ export class StyleEncoding {
     readonly arena: MarkArena,
     readonly keys: KeyIndex
   ) {
+    const selected = layer.options.by_style;
+    if (
+      selected !== undefined &&
+      (!Array.isArray(selected) ||
+        selected.some(
+          name => !STYLE_NAMES.some(candidate => candidate === name)
+        ) ||
+        new Set(selected).size !== selected.length)
+    ) {
+      throw new Error(
+        'INVALID_STYLE: by_style requires unique registered channel names'
+      );
+    }
     for (const name of STYLE_NAMES) {
       const channel = layer.channels[name];
       if (channel === undefined) continue;
@@ -63,6 +86,12 @@ export class StyleEncoding {
         this.bounds.set(name, new BoundsIndex(arena, layer.id, channel, false));
       }
     }
+  }
+
+  /** Select automatic group channels without changing trace identity or row storage. */
+  automatic(name: StyleName): boolean {
+    const selected = this.layer.options.by_style ?? ['color'];
+    return Array.isArray(selected) && selected.includes(name);
   }
 
   /** Track dirty payloads independently of domain changes, which update uniforms only. */
@@ -204,9 +233,18 @@ export class StyleEncoding {
       if (typeof value === 'string' || typeof value === 'number') return value;
     }
     const fallback = this.layer.options[`${name}_default`];
-    return typeof fallback === 'string' || typeof fallback === 'number'
-      ? fallback
-      : undefined;
+    if (typeof fallback === 'string' || typeof fallback === 'number') {
+      return fallback;
+    }
+    const defaults = GROUP_SEQUENCES[name];
+    if (
+      defaults !== undefined &&
+      this.layer.by.length > 0 &&
+      this.automatic(name)
+    ) {
+      return defaults[paletteIndex(group, defaults.length)];
+    }
+    return undefined;
   }
 
   /** Whether a keys override must win over the per-row channel in the shader. */

@@ -75,7 +75,8 @@ export default function SonarChart({
       reason => {
         setError(reason);
         failure.current(reason);
-      }
+      },
+      setError
     );
     controller.current = current;
     return () => {

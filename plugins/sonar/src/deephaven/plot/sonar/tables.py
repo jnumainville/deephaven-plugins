@@ -18,6 +18,7 @@ from .sources import Source
 from .spec import Layer, Spec
 from .mark_transforms import prepare_table
 from .styling import group_styles, has_group_styles, style_column
+from .group_style_options import key_channels
 from .style_channels import STYLE_CHANNELS
 
 MARK_BASE = {
@@ -70,7 +71,8 @@ def required_schemas(spec: Spec) -> tuple[dict[str, str], dict[str, str]]:
                     style_column(name): "double"
                     if channel.numeric
                     else "java.lang.String"
-                    for name, channel in STYLE_CHANNELS.items()
+                    for name in key_channels(layer)
+                    for channel in (STYLE_CHANNELS[name],)
                 }
             )
         for channel in layer.channels.values():
@@ -99,7 +101,7 @@ def _keys(
     axis: str,
     kind: int,
     ranked: bool = False,
-    styles: bool = False,
+    styles: tuple[str, ...] = (),
 ) -> Table:
     """Build a ticking group or category dictionary with stable encoded keys."""
     distinct = (
@@ -140,7 +142,7 @@ def _keys(
                 f"Label={label}",
                 "Order",
                 *values,
-                *([style_column(name) for name in STYLE_CHANNELS] if styles else []),
+                *[style_column(name) for name in styles],
             ]
         ),
     )
@@ -176,10 +178,12 @@ def _prepare(layer: Layer, source: Source) -> Prepared:
                     f"{alias}={f.column(name)}"
                     for (alias, _), name in zip(by, source.by)
                 ],
-                *[style_column(name) for name in STYLE_CHANNELS],
+                *[style_column(name) for name in key_channels(layer)],
             ]
         )
-    keys = [_keys(groups, by, layer.id, "", 0, ranked=styled, styles=styled)]
+    keys = [
+        _keys(groups, by, layer.id, "", 0, ranked=styled, styles=key_channels(layer))
+    ]
     table = table.update_view(f"{prefix}group={f.hash64(f.tuple_key(by))}")
     categories = []
     for name, channel in layer.channels.items():

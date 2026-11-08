@@ -69,6 +69,7 @@ export class SonarRenderer {
       if (
         layer.mark === 'heatmap' ||
         layer.options.style_keys === true ||
+        layer.options.by_style !== undefined ||
         STYLE_NAMES.some(
           name =>
             layer.channels[name] !== undefined ||

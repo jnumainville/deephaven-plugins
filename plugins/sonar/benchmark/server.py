@@ -28,6 +28,7 @@ def parse_args() -> argparse.Namespace:
             "histogram_tick",
             "bar_tick",
             "styling_tick",
+            "group_style_tick",
         ],
         default="line_by",
     )
@@ -51,7 +52,7 @@ def parse_args() -> argparse.Namespace:
 
 def build_figure(args: argparse.Namespace) -> Figure:
     """Build raw grouped marks; rolling scenarios bound both source and output size."""
-    from deephaven import empty_table, merge, time_table
+    from deephaven import agg, empty_table, merge, time_table
     import deephaven.plot.sonar as sn
 
     seed = empty_table(args.rows).update("RowId = ii")
@@ -127,6 +128,28 @@ def build_figure(args: argparse.Namespace) -> Figure:
             color_scale="plasma",
             size_range=[2, 8],
             row_id="RowId",
+        )
+    if args.scenario == "group_style_tick":
+        mapping = (
+            source.agg_by(agg.max_("Latest=RowId"), by="Trace")
+            .update(
+                [
+                    f"Step=Latest / {args.groups}L",
+                    "color=Step % 2 == 0 ? `tomato` : `royalblue`",
+                    "size=3.0 + Step % 4",
+                    "opacity=Step % 2 == 0 ? 0.6 : 1.0",
+                ]
+            )
+            .view(["Trace", "color", "size", "opacity"])
+        )
+        return sn.scatter(
+            source,
+            "X",
+            "Y",
+            by="Trace",
+            row_id="RowId",
+            style_map=mapping,
+            by_style=["color", "symbol"],
         )
     constructor = sn.scatter if args.scenario == "scatter_1m" else sn.line
     return constructor(source, x="X", y="Y", by="Trace", row_id="RowId")

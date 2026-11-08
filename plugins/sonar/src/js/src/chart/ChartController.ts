@@ -10,12 +10,15 @@ import { axisTicks, colorbarChrome } from './ticks';
 import { observeTheme, resolveTheme } from './theme';
 import type { BenchmarkRequest } from '../model/PerformanceMonitor';
 import { FrameScheduler } from './FrameScheduler';
+import { RenderErrors } from './RenderErrors';
 
 export type TickFormatter = (axis: ChartAxis, value: Scalar) => string;
 
 /** Own browser scheduling, input and recovery above the DOM-free renderer boundary. */
 export class ChartController {
   private renderer?: SonarRenderer;
+
+  private readonly errors: RenderErrors;
 
   private backend?: WebGpuBackend;
 
@@ -57,8 +60,10 @@ export class ChartController {
     >,
     private format: TickFormatter,
     private readonly publish: (chrome: ChartChrome) => void,
-    private readonly onError: (error: Error) => void
+    private readonly onError: (error: Error) => void,
+    onVisualError: (error: Error | undefined) => void
   ) {
+    this.errors = new RenderErrors(error => this.fail(error), onVisualError);
     const observer = new ResizeObserver(entries => {
       const rect = entries[0]?.contentRect;
       if (rect === undefined) return;
@@ -108,7 +113,6 @@ export class ChartController {
     this.initialize();
   }
 
-  /** Update user formatting without rebuilding mark buffers or subscriptions. */
   setFormatter(format: TickFormatter): void {
     this.format = format;
     this.chromeSignature = '';
@@ -180,7 +184,6 @@ export class ChartController {
     }
   }
 
-  /** Coalesce invalidations into one browser frame. */
   private invalidate = (): void => {
     this.scheduler.invalidate();
   };
@@ -264,12 +267,12 @@ export class ChartController {
           this.fail(new Error(`GPU_COMPLETION_FAILED: ${String(reason)}`));
         }
       );
+      this.errors.clear();
     } catch (error) {
-      this.fail(error instanceof Error ? error : new Error(String(error)));
+      this.errors.report(error);
     }
   };
 
-  /** Answer explicit benchmark requests only when profiling is enabled. */
   private benchmark = (event: Event): void => {
     if (!this.model.performance.enabled || !(event instanceof CustomEvent)) {
       return;
@@ -304,7 +307,6 @@ export class ChartController {
     this.invalidate();
   };
 
-  /** Capture a primary-button drag only inside the plot rectangle. */
   private pointerDown = (event: PointerEvent): void => {
     if (
       event.target instanceof Element &&
@@ -341,7 +343,6 @@ export class ChartController {
     this.invalidate();
   };
 
-  /** End capture even if a drag leaves the chart or is cancelled by the browser. */
   private pointerUp = (event: PointerEvent): void => {
     if (this.drag?.id !== event.pointerId) return;
     this.drag = undefined;
@@ -350,7 +351,6 @@ export class ChartController {
     }
   };
 
-  /** Resume data-driven autorange after a double-click in the plot. */
   private reset = (event: MouseEvent): void => {
     if (this.plotPoint(event.clientX, event.clientY) === undefined) return;
     this.renderer?.reset();

@@ -31,7 +31,11 @@ export function writeStyleUniforms(
   const resolved =
     typeof color === 'string'
       ? styleColor(color, theme)
-      : theme.palette[paletteIndex(id, theme.palette.length)];
+      : theme.palette[
+          style?.automatic('color') === false
+            ? 0
+            : paletteIndex(id, theme.palette.length)
+        ];
   const financial = ['ohlc', 'candlestick'].includes(group.mark ?? '');
   floats.set(
     financial && group.grouped !== true && color === undefined

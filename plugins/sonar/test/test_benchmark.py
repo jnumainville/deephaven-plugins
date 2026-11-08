@@ -59,6 +59,7 @@ class BenchmarkTest(unittest.TestCase):
         """Build every new benchmark through the actual engine transform path."""
         for scenario, mark in (
             ("styling_tick", "scatter"),
+            ("group_style_tick", "scatter"),
             ("ohlc_stream", "candlestick"),
             ("heatmap_tick", "heatmap"),
             ("histogram_tick", "histogram"),

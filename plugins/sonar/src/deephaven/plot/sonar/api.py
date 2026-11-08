@@ -13,6 +13,7 @@ from .sources import SourceInput, coerce_source
 from .spec import Axis
 from .styling import normalize_styles
 from .style_channels import STYLE_CHANNELS
+from .group_style_options import group_metadata
 
 
 def mark(
@@ -43,12 +44,12 @@ def mark(
     style_options = {
         name: value
         for name, value in options.items()
-        if name in STYLE_CHANNELS
+        if name in ("style_map", "by_style")
+        or name in STYLE_CHANNELS
         or any(name.startswith(c + "_") for c in STYLE_CHANNELS)
     }
     source, mapping, styles = normalize_styles(source, mapping, style_options)
-    if source.style_maps or source.style_columns:
-        styles["style_keys"] = True
+    styles.update(group_metadata(source, styles))
     properties.update(styles)
     for name, value in options.items():
         if name in style_options:

@@ -22,6 +22,8 @@ def line(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -70,6 +72,8 @@ def line(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -112,6 +116,8 @@ def line(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,
@@ -172,6 +178,8 @@ def scatter(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -220,6 +228,8 @@ def scatter(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -262,6 +272,8 @@ def scatter(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,
@@ -322,6 +334,8 @@ def bar(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -370,6 +384,8 @@ def bar(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -412,6 +428,8 @@ def bar(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,
@@ -472,6 +490,8 @@ def area(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -520,6 +540,8 @@ def area(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -562,6 +584,8 @@ def area(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,
@@ -625,6 +649,8 @@ def ohlc(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -676,6 +702,8 @@ def ohlc(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -718,6 +746,8 @@ def ohlc(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,
@@ -781,6 +811,8 @@ def candlestick(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -832,6 +864,8 @@ def candlestick(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -874,6 +908,8 @@ def candlestick(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,
@@ -933,6 +969,8 @@ def histogram(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -980,6 +1018,8 @@ def histogram(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -1022,6 +1062,8 @@ def histogram(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,
@@ -1082,6 +1124,8 @@ def heatmap(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    style_map: Table | None = None,
+    by_style: Sequence[str] | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -1130,6 +1174,8 @@ def heatmap(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
+        style_map: Live Table keyed by by columns with registered style outputs.
+        by_style: Automatic group style channels; omitted means color, [] disables.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -1172,6 +1218,8 @@ def heatmap(
         An immutable figure with lazily materialized marks and keys tables.
     """
     styling: dict[str, Option] = {
+        "style_map": style_map,
+        "by_style": list(by_style) if by_style is not None else None,
         "color": color,
         "color_map": color_map,
         "color_sequence": color_sequence,

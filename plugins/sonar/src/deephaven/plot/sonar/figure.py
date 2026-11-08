@@ -18,6 +18,7 @@ from .spec import Axis, Layer, Spec, from_dict, to_dict
 from .tables import _align, build_tables, required_schemas, table_schema
 from .styling import normalize_styles
 from .style_channels import STYLE_CHANNELS
+from .group_style_options import group_metadata, normalize_group_options
 
 Selector = int | str | Callable[[Layer], bool] | None
 
@@ -278,6 +279,9 @@ class Figure:
                 "style_keys": True,
                 "group_rules": [*rules, rule],
             }
+            binding = self._bindings[layer.id]
+            assert isinstance(binding, Source)
+            options.update(group_metadata(binding, options))
             layers.append(replace(layer, options=options))
         return Figure(replace(self._spec, layers=tuple(layers)), self._bindings)
 
@@ -296,7 +300,7 @@ class Figure:
             binding, columns, normalized = normalize_styles(binding, columns, patch)
             patch = normalized
         for name, value in patch.items():
-            style_option = any(
+            style_option = name in ("style_map", "by_style") or any(
                 name.startswith(channel + "_") for channel in STYLE_CHANNELS
             )
             is_column = (
@@ -336,15 +340,11 @@ class Figure:
             if isinstance(binding, Source)
             else layer.channels
         )
+        options.update(normalize_group_options(options))
         if isinstance(binding, Source):
-            if (
-                binding.style_maps
-                or binding.style_columns
-                or options.get("group_rules")
-            ):
-                options["style_keys"] = True
-            else:
-                options.pop("style_keys", None)
+            options.pop("style_keys", None)
+            options.pop("style_key_channels", None)
+            options.update(group_metadata(binding, options))
         return replace(layer, channels=channels, options=options), binding
 
 

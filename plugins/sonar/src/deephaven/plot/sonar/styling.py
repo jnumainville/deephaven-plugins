@@ -17,6 +17,7 @@ from .errors import Json, SonarError
 from .sources import Source
 from .spec import Layer
 from .style_channels import STYLE_CHANNELS, STYLE_SUFFIXES
+from .group_style_options import map_channels, normalize_maps, key_channels
 
 
 def style_column(name: str) -> str:
@@ -57,22 +58,15 @@ def normalize_styles(
 ) -> tuple[Source, dict[str, str], dict[str, Json]]:
     """Resolve formula columns and retain live maps outside the JSON wire spec."""
     mapping = dict(channels)
-    properties: dict[str, Json] = {}
-    maps = dict(source.style_maps)
+    maps, unified, properties = normalize_maps(source, options)
     formulas = []
     prefix = "__sn_style_"
     while any(col.startswith(prefix) for col in source.table.definition):
         prefix += "_"
     for name, value in options.items():
-        if isinstance(value, Table):
-            channel = name.removesuffix("_map")
-            validate_map(source, name, value)
-            maps[channel] = value
-            properties[name] = "table"
+        if name in ("style_map", "by_style") or isinstance(value, Table):
             continue
         properties[name] = cast(Json, value)
-        if name.endswith("_map"):
-            maps.pop(name.removesuffix("_map"), None)
         if name not in STYLE_CHANNELS:
             continue
         if isinstance(value, str) and value in source.table.definition:
@@ -95,7 +89,11 @@ def normalize_styles(
     table = transform_styles(table, mapping, properties, prefix)
     group_columns = partition_group_channels(source, mapping, options)
     normalized = replace(
-        source, table=table, style_maps=maps, style_columns=group_columns
+        source,
+        table=table,
+        style_maps=maps,
+        style_columns=group_columns,
+        style_map=unified,
     )
     validate_options(properties)
     return normalized, mapping, properties
@@ -106,25 +104,14 @@ def partition_group_channels(
 ) -> dict[str, str]:
     """Keep constant stroke/symbol values in keys instead of repeating them in marks."""
     group_columns = dict(source.style_columns)
-    for name in ("symbol", "line_width", "line_dash"):
+    for name, descriptor in STYLE_CHANNELS.items():
+        if descriptor.per_row:
+            continue
         if name in mapping:
             group_columns[name] = mapping.pop(name)
         elif name in options:
             group_columns.pop(name, None)
     return group_columns
-
-
-def validate_map(source: Source, name: str, table: Table) -> None:
-    """Require typed group-key columns and a single named style output."""
-    channel = name.removesuffix("_map")
-    if channel not in STYLE_CHANNELS or name != channel + "_map":
-        raise SonarError("INVALID_STYLE", "Tables are supported only as style maps")
-    missing = set((*source.by, channel)) - set(table.definition)
-    if missing:
-        raise SonarError("INVALID_STYLE", f"Map requires columns {sorted(missing)}")
-    dtype = str(table.definition[channel].data_type.j_name)
-    if not STYLE_CHANNELS[channel].numeric and dtype != "java.lang.String":
-        raise SonarError("INVALID_STYLE", f"{name} requires string style values")
 
 
 def transform_styles(
@@ -220,7 +207,8 @@ def validate_literal(name: str, value: Json) -> None:
 def group_styles(source: Source, layer: Layer, table: Table) -> Table:
     """Join only requested maps and apply ordered rules to distinct typed group keys."""
     result = table
-    for name, descriptor in STYLE_CHANNELS.items():
+    for name in key_channels(layer):
+        descriptor = STYLE_CHANNELS[name]
         output = style_column(name)
         if name in source.style_columns:
             values = group_channel(source, name, output)
@@ -251,7 +239,43 @@ def group_styles(source: Source, layer: Layer, table: Table) -> Table:
             )
         if descriptor.numeric:
             result = result.update_view(f"{output}={f.as_double(output)}")
+    if source.style_map is not None:
+        result = join_style_map(source, result)
     return apply_group_rules(layer, result)
+
+
+def join_style_map(source: Source, result: Table) -> Table:
+    """Join all unified outputs once, with explicit engine uniqueness validation."""
+    table = source.style_map
+    assert table is not None
+    names = map_channels(source, table)
+    prefix = "__sn_unified_"
+    while any(
+        name.startswith(prefix) for name in (*result.definition, *table.definition)
+    ):
+        prefix += "_"
+    count = prefix + "count"
+    counts = table.agg_by(
+        [agg.first(name) for name in names] + [agg.count_(count)], by=list(source.by)
+    )
+    message = f.literal("INVALID_STYLE: style_map requires unique by keys")
+    checked = counts.where(
+        f'java.util.Objects.requireNonNull({count} == 1 ? "" : (String)null, '
+        f"{message}).length() == 0"
+    )
+    result = result.natural_join(
+        checked, on=list(source.by), joins=[f"{prefix}{name}={name}" for name in names]
+    )
+    return cast(
+        Table,
+        result.update_view(
+            [
+                f"{style_column(name)}=isNull({prefix}{name}) ? {style_column(name)} : "
+                f"{f.as_double(prefix + name) if STYLE_CHANNELS[name].numeric else prefix + name}"
+                for name in names
+            ]
+        ),
+    )
 
 
 def group_channel(source: Source, name: str, output: str) -> Table:
@@ -301,5 +325,8 @@ def apply_group_rules(layer: Layer, result: Table) -> Table:
 def has_group_styles(source: Source, layer: Layer) -> bool:
     """Avoid building any map/rule engine tables on the unused styling path."""
     return bool(
-        source.style_maps or source.style_columns or layer.options.get("group_rules")
+        source.style_map is not None
+        or source.style_maps
+        or source.style_columns
+        or layer.options.get("group_rules")
     )

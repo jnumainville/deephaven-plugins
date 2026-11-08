@@ -18,7 +18,7 @@ export async function styleScene(options: Record<string, Json>): Promise<{
   renderer: SonarRenderer;
   errors: string[];
   tick: () => Promise<void>;
-  recolor: () => Promise<void>;
+  recolor: (styles?: Record<string, string | number | null>) => Promise<void>;
   refreshColors: () => Promise<void>;
   point: (x: number, y: number) => readonly number[];
 }> {
@@ -52,7 +52,15 @@ export async function styleScene(options: Record<string, Json>): Promise<{
   };
   const spec: Spec = {
     ...original,
-    layers: [{ ...original.layers[0], mark, channels, options }],
+    layers: [
+      {
+        ...original.layers[0],
+        mark,
+        channels,
+        options,
+        ...(options.groups === true ? { by: ['Sym'] } : {}),
+      },
+    ],
     panes: [
       {
         ...original.panes[0],
@@ -69,7 +77,14 @@ export async function styleScene(options: Record<string, Json>): Promise<{
     const columns = new Map<string, ColumnData>([
       ['Layer', new Int32Array(3)],
       ['Lod', new Int32Array(3)],
-      ['GroupId', BigInt64Array.from([BigInt(1), BigInt(1), BigInt(1)])],
+      [
+        'GroupId',
+        BigInt64Array.from(
+          options.groups === true
+            ? [BigInt(1), BigInt(2), BigInt(3)]
+            : [BigInt(1), BigInt(1), BigInt(1)]
+        ),
+      ],
       ['RowIdHi', new Int32Array(3)],
       ['RowIdLo', Int32Array.from([1, 2, 3])],
       ['F0', Float64Array.from([1, 2, 3])],
@@ -108,7 +123,14 @@ export async function styleScene(options: Record<string, Json>): Promise<{
   let theme: SonarTheme = {
     ...resolveTheme(host),
     background: [1, 1, 1, 1],
-    palette: [[1, 0, 0, 1]],
+    palette:
+      options.groups === true
+        ? [
+            [1, 0, 0, 1],
+            [0, 0, 1, 1],
+            [0, 128 / 255, 0, 1],
+          ]
+        : [[1, 0, 0, 1]],
     pointRadius: 12,
   };
   /** Complete queued work before taking pixel measurements. */
@@ -151,7 +173,7 @@ export async function styleScene(options: Record<string, Json>): Promise<{
       await draw();
     },
     /** Change only the dictionary, exercising rule/map override uniforms. */
-    recolor: async (): Promise<void> => {
+    recolor: async (styles = { color: 'green' }): Promise<void> => {
       keys.apply({
         type: 'snapshot',
         rows: {
@@ -164,7 +186,14 @@ export async function styleScene(options: Record<string, Json>): Promise<{
             ['Key', ['group']],
             ['Label', ['A']],
             ['Order', BigInt64Array.from([BigInt(0)])],
-            ['Style_color', ['green']],
+            ...Object.entries(styles).map(
+              ([name, value]): [string, ColumnData] => [
+                `Style_${name}`,
+                ['size', 'opacity', 'line_width'].includes(name)
+                  ? Float64Array.from([typeof value === 'number' ? value : NaN])
+                  : [typeof value === 'string' ? value : null],
+              ]
+            ),
           ]),
         },
       });

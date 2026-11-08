@@ -29,6 +29,7 @@ export interface SceneOptions {
   nullMiddle?: boolean;
   rolling?: boolean;
   profiling?: boolean;
+  styled?: boolean;
 }
 
 /** Build production-shaped rows without depending on Jest or a running engine. */
@@ -109,6 +110,10 @@ export class SceneModel {
         {
           ...value.layers[0],
           mark: options.point === true ? 'scatter' : 'line',
+          options: {
+            ...value.layers[0].options,
+            style_keys: options.styled === true,
+          },
           channels: {
             ...value.layers[0].channels,
             x:
@@ -201,6 +206,33 @@ export class SceneModel {
       ),
     });
     this.nextRow += count;
+    this.notify();
+  }
+
+  /** Modify live group styles and notify the production controller without replacing it. */
+  style(color: string): void {
+    const count = this.options.groups ?? 2;
+    this.keys.apply({
+      type: 'delta',
+      added: { rowKeys: new Float64Array(), columns: new Map() },
+      modified: {
+        rowKeys: Float64Array.from({ length: count }, (_, i) => i),
+        columns: new Map<string, ColumnData>([
+          ['Kind', new Int32Array(count)],
+          ['Layer', new Int32Array(count)],
+          ['Axis', Array.from({ length: count }, () => '')],
+          [
+            'Id',
+            BigInt64Array.from({ length: count }, (_, i) => BigInt(i + 1)),
+          ],
+          ['Key', Array.from({ length: count }, (_, i) => `group:${i}`)],
+          ['Label', Array.from({ length: count }, (_, i) => `Group ${i}`)],
+          ['Order', BigInt64Array.from({ length: count }, (_, i) => BigInt(i))],
+          ['Style_color', Array.from({ length: count }, () => color)],
+        ]),
+      },
+      removed: new Float64Array(),
+    });
     this.notify();
   }
 
@@ -332,6 +364,11 @@ export function controlled(options: SceneOptions = {}): {
     error => {
       state.error = error.message;
       host.dataset.error = error.message;
+    },
+    error => {
+      state.error = error?.message;
+      if (error === undefined) delete host.dataset.error;
+      else host.dataset.error = error.message;
     }
   );
   return { host, canvas, model, controller, state };

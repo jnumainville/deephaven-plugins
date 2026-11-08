@@ -49,6 +49,96 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/renderer-tests/');
 });
 
+test('corrected live styles recover after an invalid color without replacing controller or losing zoom', async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const { controlled } = (await import(
+      '/renderer-tests/entry.ts' as string
+    )) as typeof Entry;
+    window.sonarControlled = controlled({ styled: true, rows: 100, groups: 2 });
+  });
+  await expect(page.locator('#chart')).toHaveAttribute('data-ready', 'true');
+  const initial = await page.evaluate(
+    () =>
+      window.sonarControlled.state.chrome?.axes.map(axis => [
+        axis.scale.min,
+        axis.scale.max,
+      ])
+  );
+  await page.locator('canvas').hover();
+  await page.mouse.wheel(0, -180);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.sonarControlled.state.chrome?.axes.map(axis => [
+            axis.scale.min,
+            axis.scale.max,
+          ])
+      )
+    )
+    .not.toEqual(initial);
+  const range = await page.evaluate(
+    () =>
+      window.sonarControlled.state.chrome?.axes.map(axis => [
+        axis.scale.min,
+        axis.scale.max,
+      ])
+  );
+  await page.evaluate(() => window.sonarControlled.model.style('leminchiffon'));
+  await expect(page.locator('#chart')).toHaveAttribute(
+    'data-error',
+    /invalid color leminchiffon/
+  );
+  await page.evaluate(() => window.sonarControlled.model.style('blue'));
+  await expect(page.locator('#chart')).not.toHaveAttribute('data-error');
+  expect((await pixels(page)).blue).toBeGreaterThan(50);
+  expect(
+    await page.evaluate(
+      () =>
+        window.sonarControlled.state.chrome?.axes.map(axis => [
+          axis.scale.min,
+          axis.scale.max,
+        ])
+    )
+  ).toEqual(range);
+  await page.evaluate(() => window.sonarControlled.model.style('leminchiffon'));
+  await expect(page.locator('#chart')).toHaveAttribute(
+    'data-error',
+    /invalid color/
+  );
+  await page.evaluate(() => window.sonarControlled.model.style('red'));
+  await expect(page.locator('#chart')).not.toHaveAttribute('data-error');
+  expect((await pixels(page)).red).toBeGreaterThan(50);
+  await page.evaluate(() => window.sonarControlled.controller.close());
+});
+
+test('an invalid initial theme recovers when its CSS value is corrected', async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const host = document.getElementById('chart');
+    if (host === null) throw new Error('Missing chart');
+    host.style.setProperty('--sn-color-0', 'leminchiffon');
+    const { controlled } = (await import(
+      '/renderer-tests/entry.ts' as string
+    )) as typeof Entry;
+    window.sonarControlled = controlled({ rows: 100, groups: 1 });
+  });
+  await expect(page.locator('#chart')).toHaveAttribute(
+    'data-error',
+    /invalid color leminchiffon/
+  );
+  await page.evaluate(() =>
+    window.sonarControlled.host.style.setProperty('--sn-color-0', 'red')
+  );
+  await expect(page.locator('#chart')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('#chart')).not.toHaveAttribute('data-error');
+  expect((await pixels(page)).red).toBeGreaterThan(50);
+  await page.evaluate(() => window.sonarControlled.controller.close());
+});
+
 test('inherits the actual Deephaven dark/light colorways and preserves Sonar overrides', async ({
   page,
 }) => {
