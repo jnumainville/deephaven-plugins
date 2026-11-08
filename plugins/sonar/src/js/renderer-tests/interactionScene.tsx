@@ -76,6 +76,11 @@ export function interactionScene(options: SceneOptions): {
         {model.spec.options.legend !== false && (
           <Legend
             items={interaction.items}
+            searchEnabled={
+              typeof model.spec.options.legend_search === 'boolean'
+                ? model.spec.options.legend_search
+                : undefined
+            }
             position={
               typeof model.spec.options.legend === 'string'
                 ? model.spec.options.legend

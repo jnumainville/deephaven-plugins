@@ -332,7 +332,11 @@ interactive = sn.line(
   Visibility uses stable layer/group IDs and survives ticks/reappearance.
   Search appears above ten traces by default. Set `legend_search=True` to show it
   for any trace count, or `legend_search=False` to disable it. Disabling search
-  clears the filter and restores all legend entries. Above fifty matching traces, measured cells
+  clears the filter and restores all legend entries. In top/bottom mode, search
+  occupies a compact pinned slot beside the scrolling traces; disabling it
+  reclaims that space. The horizontal row and scrollbar space stay reserved,
+  including when search has no matches, so scrolling/filtering does not resize
+  the plot. Above fifty matching traces, measured cells
   virtualize the list. `legend=False` disables legend chrome; `left/right` use
   vertical lists and `top/bottom` use horizontal, scrollable lists outside the
   plot. `inside/per_pane` overlay it (currently one pane).
@@ -341,6 +345,9 @@ interactive = sn.line(
   the legend.
   Legend width is measured from all underlying names/statistics, independent of
   search and virtual scrolling. Vertical legends use the available chart height.
+  Left/right legends show statistic captions once in a pinned header above the
+  scrolling rows, with aligned values underneath. Top/bottom legends keep their
+  per-item captions.
 - `legend_stats=["last", "min", "max", "avg", "sum", "count"]` requests only
   those engine aggregations on the y/value channel per group. Sparse `Stat_*`
   display columns travel in `keys`; no client row scans or extra subscriptions.

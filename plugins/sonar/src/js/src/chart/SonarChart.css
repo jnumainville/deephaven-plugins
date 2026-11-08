@@ -105,6 +105,14 @@
   font: inherit;
 }
 .sonar-legend-items { display: grid; column-gap: 12px; }
+.sonar-legend-header {
+  flex-shrink: 0; overflow: hidden; scrollbar-gutter: stable;
+  padding: 8px 0 4px;
+}
+.sonar-legend-header-row {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
+  column-gap: 12px; padding: 0 8px; text-align: right;
+}
 .sonar-legend button {
   display: grid;
   grid-template-columns: subgrid;
@@ -147,9 +155,20 @@
 .sonar-legend-right { bottom: 12px; }
 .sonar-legend input { flex-shrink: 0; }
 .sonar-legend-top,
-.sonar-legend-bottom { width: auto; max-width: none; }
+.sonar-legend-bottom { width: auto; max-width: none; flex-direction: row; align-items: center; }
+.sonar-legend-top input,
+.sonar-legend-bottom input {
+  width: min(var(--sn-legend-item-width, 280px), 200px, 40%);
+  min-width: 0; margin: 6px; flex-shrink: 0;
+}
 .sonar-legend-top .sonar-legend-list,
-.sonar-legend-bottom .sonar-legend-list { max-height: none; overflow-x: auto; }
+.sonar-legend-bottom .sonar-legend-list {
+  flex: 1; min-width: 0; max-height: none; overflow-x: scroll; overflow-y: hidden;
+}
+.sonar-legend-top .sonar-legend-list > div,
+.sonar-legend-bottom .sonar-legend-list > div {
+  min-height: var(--sn-legend-row-height, 40px);
+}
 .sonar-legend-top .sonar-legend-items,
 .sonar-legend-bottom .sonar-legend-items { display: flex; width: max-content; }
 .sonar-legend-top button,

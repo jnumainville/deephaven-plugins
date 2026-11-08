@@ -58,6 +58,9 @@ for (const dark of [false, true]) {
     await expect(legend).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
     const rows = page.getByTestId('sonar-legend-item');
     await expect(rows).toHaveCount(3);
+    await expect(legend.getByTestId('sonar-legend-header')).toBeVisible();
+    await expect(rows.locator('.sonar-legend-stat-name')).toHaveCount(0);
+    await expect(legend.locator('.sonar-legend-stat-name')).toHaveCount(2);
     await expect(rows.first()).toHaveCSS('height', '40px');
     await expect(rows.first()).toHaveCSS('grid-template-columns', /.+/);
     await expect(legend.locator('.sonar-legend-stat-name').first()).toHaveCSS(
@@ -78,6 +81,12 @@ for (const dark of [false, true]) {
     expect(values[2]).toBe(values[4]);
     expect(values[1]).toBe(values[3]);
     expect(values[3]).toBe(values[5]);
+    const headers = await legend
+      .locator('.sonar-legend-header .sonar-legend-stat-name')
+      .evaluateAll(elements =>
+        elements.map(element => element.getBoundingClientRect().right)
+      );
+    expect(headers).toEqual(values.slice(0, 2));
     const label = rows.nth(1).locator('.sonar-legend-label');
     await expect(label).toHaveCSS('text-overflow', 'ellipsis');
     expect(

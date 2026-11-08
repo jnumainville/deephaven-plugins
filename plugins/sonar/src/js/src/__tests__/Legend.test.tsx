@@ -132,3 +132,41 @@ it('allows explicit search opt-in/out and clears filters when disabled', () => {
   expect(screen.getByLabelText('Search legend')).toHaveValue('');
   expect(screen.getAllByTestId('sonar-legend-item')).toHaveLength(12);
 });
+
+it('shares docked headers across sparse statistics without changing horizontal captions', () => {
+  const items = ['A', 'B'].map((label, i) => ({
+    id: label,
+    layer: 0,
+    label,
+    group: {},
+    color: 'red',
+    hidden: false,
+    stats: Object.fromEntries([i === 0 ? ['last', '12'] : ['count', '4']]),
+  }));
+  const legend = (position: string): JSX.Element => (
+    <Legend
+      items={items}
+      position={position}
+      activate={jest.fn()}
+      highlight={jest.fn()}
+    />
+  );
+  const { rerender } = render(legend('right'));
+  const header = screen.getByTestId('sonar-legend-header');
+  expect(header.textContent).toBe('lastcount');
+  const rows = screen.getAllByTestId('sonar-legend-item');
+  expect(rows[0].querySelector('.sonar-legend-stat-name')).toBeNull();
+  expect(rows[1].querySelector('[aria-label="last: "]')).not.toBeNull();
+  expect(rows[1].querySelector('[aria-label="count: 4"]')).not.toBeNull();
+  rerender(legend('left'));
+  expect(screen.getByTestId('sonar-legend-header')).toBeVisible();
+  for (const position of ['top', 'bottom']) {
+    rerender(legend(position));
+    expect(screen.queryByTestId('sonar-legend-header')).toBeNull();
+    expect(
+      screen
+        .getAllByTestId('sonar-legend-item')[0]
+        .querySelector('.sonar-legend-stat-name')
+    ).toHaveTextContent('last');
+  }
+});

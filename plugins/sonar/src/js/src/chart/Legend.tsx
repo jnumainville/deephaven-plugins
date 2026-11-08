@@ -26,6 +26,11 @@ export default function Legend({
   const list = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLElement>(null);
   const horizontal = position === 'top' || position === 'bottom';
+  const sharedHeaders = position === 'left' || position === 'right';
+  const statNames = useMemo(
+    () => [...new Set(items.flatMap(item => Object.keys(item.stats)))],
+    [items]
+  );
   const size = useLegendSizing(host, items, horizontal);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const filtered = useMemo(
@@ -36,10 +41,7 @@ export default function Legend({
     [items, query]
   );
   const virtual = filtered.length > 50;
-  const statCount = Math.max(
-    0,
-    ...items.map(item => Object.keys(item.stats).length)
-  );
+  const statCount = statNames.length;
   const columns =
     size.columns ??
     (horizontal
@@ -125,6 +127,24 @@ export default function Legend({
           }}
         />
       )}
+      {sharedHeaders && statCount > 0 && (
+        <div className="sonar-legend-header" data-testid="sonar-legend-header">
+          <div
+            className="sonar-legend-items"
+            style={{ gridTemplateColumns: columns }}
+          >
+            <div className="sonar-legend-header-row">
+              <span />
+              <span />
+              {statNames.map(name => (
+                <span key={name} className="sonar-legend-stat-name">
+                  {name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       <div
         className="sonar-legend-list"
         ref={list}
@@ -204,13 +224,19 @@ export default function Legend({
                   style={{ backgroundColor: item.color }}
                 />
                 <span className="sonar-legend-label">{item.label}</span>
-                {Object.entries(item.stats).map(([name, value]) => (
+                {(sharedHeaders
+                  ? statNames.map(name => [name, item.stats[name] ?? ''])
+                  : Object.entries(item.stats)
+                ).map(([name, value]) => (
                   <span
                     key={name}
                     className="sonar-legend-stat"
                     title={`${name}: ${value}`}
+                    aria-label={`${name}: ${value}`}
                   >
-                    <span className="sonar-legend-stat-name">{name}</span>
+                    {!sharedHeaders && (
+                      <span className="sonar-legend-stat-name">{name}</span>
+                    )}
                     <span className="sonar-legend-stat-value">{value}</span>
                   </span>
                 ))}
