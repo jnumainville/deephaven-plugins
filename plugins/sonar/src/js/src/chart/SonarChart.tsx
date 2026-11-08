@@ -10,6 +10,9 @@ import Axes, { Grid } from './Axes';
 import styles from './SonarChart.css?inline';
 import BenchmarkHud from './BenchmarkHud';
 import Colorbars from './Colorbars';
+import Legend from './Legend';
+import HoverOverlay from './HoverOverlay';
+import type { InteractionChrome } from './ChartInteractions';
 
 /** Browser boundary: owns the canvas/chrome, while the parent retains model ownership. */
 export default function SonarChart({
@@ -26,6 +29,7 @@ export default function SonarChart({
   const controller = useRef<ChartController>();
   const [chrome, setChrome] = useState<ChartChrome>();
   const [error, setError] = useState<Error>();
+  const [interaction, setInteraction] = useState<InteractionChrome>();
   const format = useMemo(
     () =>
       tickFormatter(
@@ -76,7 +80,8 @@ export default function SonarChart({
         setError(reason);
         failure.current(reason);
       },
-      setError
+      setError,
+      setInteraction
     );
     controller.current = current;
     return () => {
@@ -109,7 +114,11 @@ export default function SonarChart({
       }
     >
       <style>{styles}</style>
-      <BenchmarkHud container={container} monitor={model.performance} />
+      <BenchmarkHud
+        container={container}
+        monitor={model.performance}
+        enabled={model.spec?.options.performance_hud === true}
+      />
       {chrome !== undefined && error === undefined && (
         <Grid
           axes={chrome.axes}
@@ -119,6 +128,45 @@ export default function SonarChart({
           theme={chrome.theme}
         />
       )}
+      {chrome !== undefined &&
+        interaction !== undefined &&
+        error === undefined && (
+          <>
+            {model.spec?.options.legend !== false && (
+              <Legend
+                items={interaction.items}
+                searchEnabled={
+                  typeof model.spec?.options.legend_search === 'boolean'
+                    ? model.spec.options.legend_search
+                    : undefined
+                }
+                position={
+                  typeof model.spec?.options.legend === 'string'
+                    ? model.spec.options.legend
+                    : 'right'
+                }
+                className={chromeClass('legend')}
+                activate={(id, isolate) => {
+                  controller.current?.interactions.legend(id, isolate);
+                }}
+                highlight={id => controller.current?.interactions.highlight(id)}
+              />
+            )}
+            <HoverOverlay
+              state={interaction}
+              chrome={chrome}
+              crosshair={model.spec?.options.crosshair === true}
+              tooltip={model.spec?.options.tooltip !== false}
+              template={
+                typeof model.spec?.options.hover_template === 'string'
+                  ? model.spec.options.hover_template
+                  : undefined
+              }
+              className={chromeClass('tooltip')}
+              format={format}
+            />
+          </>
+        )}
       {chrome !== undefined && error === undefined && (
         <Colorbars
           bars={chrome.colorbars ?? []}

@@ -244,7 +244,7 @@ async function run() {
     startup.figure_open_to_completed_ms = Date.now() - opened;
     await metrics(chart, true);
     const interaction = await chart.evaluate(
-      (element, seconds) =>
+      (element, { seconds, scenario }) =>
         new Promise(accept => {
           const start = performance.now();
           let previous = start;
@@ -273,6 +273,13 @@ async function run() {
                 deltaY: direction * 12,
               })
             );
+            if (scenario === 'hover_legend') {
+              element.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove', {
+                bubbles: true, pointerId: 1,
+                clientX: bounds.x + 100 + (bounds.width - 300) * ((elapsed % 1000) / 1000),
+                clientY: bounds.y + bounds.height / 2,
+              }));
+            }
             if (elapsed < seconds * 1000) requestAnimationFrame(step);
             else {
               observer.disconnect();
@@ -288,7 +295,7 @@ async function run() {
           };
           requestAnimationFrame(step);
         }),
-      workload.seconds
+      { seconds: workload.seconds, scenario: workload.scenario }
     );
     const result = {
       version: 2,

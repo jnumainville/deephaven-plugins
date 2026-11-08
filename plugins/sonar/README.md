@@ -37,7 +37,8 @@ restored = sn.from_spec(figure.spec, figure.tables)
   compatible named axes render on any side; calendars and follow behavior
   arrive in later PRs.
 - Styling channels, group maps and ordered group rules are implemented below.
-  Streaming controls, richer interaction and callbacks remain later PRs.
+  Hover, legend controls and mark/hover/legend callbacks are implemented below.
+  Selection, toolbar controls and persisted interaction state arrive in PR8.
 - `spec` reads return detached JSON dictionaries. Assigning `figure.spec`
   validates a replacement; use `from_spec` to construct a separate value.
 - `close()` is idempotent and releases this figure's exports. Composed and
@@ -157,9 +158,9 @@ literal = styled.update_layers(color="rgba(0, 100, 255, 0.8)")
   path beginning with `M`/`m`. SVG paths are lazy 64-pixel alpha masks, not
   resolution-independent vector meshes. Dashes: `solid`, `dash`, `dot`,
   `dashdot`; phase restarts at each source segment.
-- `*_sequence` cycles styles in first-seen group order; `*_default` provides
-  fallback values. Without an explicit sequence, default group colors derive
-  from semantic group identity, consistently across layers, filtering and reload.
+- `*_sequence` and automatic group styles follow underlying group order by default;
+  `*_default` provides fallback values. `style_persistent=True` selects
+  first-seen lifetime assignments for every style channel.
   Styling payloads use float32; high-offset narrow style ranges do not have the
   compensated precision of coordinate channels.
 - Histograms retain style values only when constant within an output bin;
@@ -208,9 +209,10 @@ decoding is cached; SVG work is deferred until a custom symbol is requested.
 distinguish those traces: default `["color"]`, or for example
 `["color", "symbol"]`. `by_style=[]` disables automatic differentiation; groups
 still exist and explicit styles/maps/sequences still work. Automatic assignments
-use the complete typed group identity, remaining stable through ticks, filtering
-and reload. They do not assign separate channels to individual `by` dimensions.
-Finite palettes/sequences can repeat styles across different groups.
+share consecutive slots across all style channels, keyed by complete typed group
+identity. `style_persistent=True` retains those slots through filtering/reappearance.
+They do not assign separate channels to individual `by` dimensions.
+Finite palettes/sequences repeat after their entries are exhausted.
 
 `style_map=table` manages multiple styles together, keyed by the original typed
 `by` columns. It joins once into group metadata; duplicate keys and incompatible
@@ -266,10 +268,165 @@ rejected; non-overlapping Table maps and dict maps may coexist.
 Opt-in automatic defaults: symbols `circle/square/diamond/triangle/cross/x`;
 dash patterns `solid/dash/dot/dashdot`; widths `1.5/3/4.5` CSS pixels; radii
 `3/5/7/9` CSS pixels; opacity `1/0.75/0.5`. Color uses the inherited palette.
-Explicit `*_sequence` keeps its existing first-seen ordering.
+Explicit `*_sequence` follows the same `style_persistent` assignment mode.
 Only requested group-style outputs become `Style_*` fields in `keys`, padded
 with nulls where other layers do not use them. Automatic styles need no fields.
 Saved PR6 specs with the older full style schema remain supported.
+
+## Hover and legend
+
+```python
+from deephaven import empty_table, time_table
+import deephaven.plot.sonar as sn
+
+groups = empty_table(3).update(
+    ["Sym=ii == 0 ? `A` : ii == 1 ? `B` : `C`", "Band=3.0*ii"]
+)
+samples = time_table("PT0.2s").update("Step=ii").tail(100)
+data = samples.join(groups).update(
+    ["Value=Band + sin(Step / 10.0)", "Note=`Live sample`"]
+)
+interactive = sn.line(
+    data,
+    "Timestamp",
+    "Value",
+    by="Sym",
+    hover="x_unified",
+    hover_data=["Note"],
+    hover_template="%{label}: %{x}\nValue: %{y}\n%{Note}",
+    crosshair=True,
+    legend="top",
+    legend_stats=["last", "count"],
+    last_value_labels=True,
+    class_names={"legend": "my-legend", "tooltip": "my-tooltip"},
+)
+```
+
+- `hover="closest"` (default) uses an on-demand GPU integer pick pass over the
+  exact visible glyphs. It reuses mark buffers, transforms, masks and clipping,
+  copies one ID pixel, and rejects stale data/pointer results. Line/area hits
+  identify the source row at the start of the picked segment.
+- `hover="x"` chooses the nearest-x mark in the nearest visible trace;
+  `"x_unified"` lists one nearest-x mark for every visible trace. Sorted indices
+  build asynchronously in bounded chunks on first use, with a loading message.
+  X/membership changes refresh affected indices; y-only ticks need no rebuild.
+  Pointer lookup uses binary searches, not scans of the source table.
+  Move into the tooltip to hold the current hover list, then scroll with the
+  mouse wheel/trackpad. The tooltip is also keyboard-focusable for scrolling.
+  Scrolling over it does not zoom the chart; moving back onto the plot resumes hover.
+- `hover_data=[...]` adds requested columns to existing typed mark slots and
+  category dictionaries. String details remain dictionary encoded; there are
+  still exactly two tables/subscriptions. `hover_text="Column"` is also a channel.
+  Templates support `%{x}`, `%{y}`, `%{label}`, `%{group.Column}` and any requested
+  hover column name. Templates are text, not HTML or executable expressions.
+  Numeric/time labels use Deephaven's formatting and timezone settings.
+- `crosshair=True` adds pointer lines and axis labels; `tooltip=False` hides
+  tooltips without disabling hover. `hover=False` disables hover queries.
+  `interactive="view"` disables hover/picking by default while retaining
+  zoom/pan; `"static"` also disables navigation. An explicit hover mode overrides
+  the preset. Other PR8 interaction controls are not implemented yet.
+- Legend click toggles a trace, double-click isolates it (again restores all),
+  and legend hover highlights it. `legend_highlight=False` disables only legend
+  highlighting; `legend_dim_opacity=0.3` (default, range 0–1) sets the multiplier
+  applied to other traces' existing opacity. Neither setting changes plot hover.
+  Visibility uses stable layer/group IDs and survives ticks/reappearance.
+  Search appears above ten traces by default. Set `legend_search=True` to show it
+  for any trace count, or `legend_search=False` to disable it. Disabling search
+  clears the filter and restores all legend entries. Above fifty matching traces, measured cells
+  virtualize the list. `legend=False` disables legend chrome; `left/right` use
+  vertical lists and `top/bottom` use horizontal, scrollable lists outside the
+  plot. `inside/per_pane` overlay it (currently one pane).
+  Docked legend and colorbar dimensions and last-value label widths are measured
+  after CSS/font changes and reserve separate lanes so labels do not run into
+  the legend.
+  Legend width is measured from all underlying names/statistics, independent of
+  search and virtual scrolling. Vertical legends use the available chart height.
+- `legend_stats=["last", "min", "max", "avg", "sum", "count"]` requests only
+  those engine aggregations on the y/value channel per group. Sparse `Stat_*`
+  display columns travel in `keys`; no client row scans or extra subscriptions.
+  `last` means source-table order, not maximum x. `last_value_labels=True`
+  displays each group's last row beside the y axis and requests `last`.
+  This does not add `last` to the legend: only statistics explicitly listed in
+  `legend_stats` appear there.
+- Optional `on_click`, `on_hover`, `on_unhover`, `on_legend_click` and
+  `on_legend_double_click` callbacks execute in the creator's execution context.
+  Hover changes are throttled to 16 ms; unhover receives `None`. Mark payloads
+  include `pane`, `layer`, exact `row` identity, `group`, `values`, `x`, and `y`
+  (normalized plot coordinates). Group display values are strings/null; int64
+  channel values are exact decimal strings. Legend callbacks receive `layer`
+  and `group`; returning literal `False` cancels the default action. Only an
+  installed callback sends messages; only legend cancellation requires an
+  acknowledgement. Callback/transport errors are surfaced, not ignored.
+
+The default legend is borderless and theme-native, with rounded swatches,
+soft hover backgrounds, and muted statistic captions above aligned numeric
+values. Keyboard focus remains clearly visible.
+Legend styling uses ordinary CSS through `class_names["legend"]`. For example:
+
+```css
+.my-legend {
+  --sn-legend-font: 14px sans-serif;
+  --sn-legend-background: #fff;
+  --sn-legend-border: #ddd;
+  --sn-legend-row-height: 36px;
+  --sn-legend-item-width: 300px;
+}
+```
+
+`--sn-legend-item-width` sizes cells in virtualized horizontal legends; smaller
+legends fit each item's label/statistics naturally. Vertical statistics remain
+readable via scrolling when the legend reaches its responsive width limit.
+The default row height is 40px and border color is transparent.
+Labels fit their content up to 160px, then ellipsize; hovering the row shows
+the full name. `--sn-legend-label-width` changes that limit.
+`--sn-legend-muted` and `--sn-legend-hover-background` override the default
+theme-derived caption and hover colors.
+
+### Long legend names
+
+```python
+from deephaven import empty_table, new_table
+from deephaven.column import string_col, double_col
+import deephaven.plot.sonar as sn
+
+strategies = new_table(
+    [
+        string_col(
+            "Strategy",
+            [
+                "Short",
+                "North America investment-grade credit — long-term portfolio",
+                "Global macro systematic strategy with a very long descriptive name",
+            ],
+        ),
+        double_col("Band", [0.0, 3.0, 6.0]),
+    ]
+)
+points = empty_table(100).update(["X=(double)ii / 10"])
+long_names = sn.line(
+    points.join(strategies).update("Value=Band + sin(X)"),
+    "X",
+    "Value",
+    by="Strategy",
+    legend="right",
+    legend_stats=["sum"],
+    last_value_labels=True,
+)
+```
+
+All automatic group styles and explicit `*_sequence` use consecutive slots for
+underlying groups. Removing a group from the data shifts subsequent styles;
+legend search, hiding and isolation never change assignments.
+`style_persistent=True` retains first-seen assignments for
+the chart's lifetime instead (default `False`). This applies to color, symbol,
+dash, width, size and opacity. Colors use the Deephaven theme palette and repeat
+only after it runs out. Explicit literals/maps/rules/defaults retain precedence
+and live table/row styles still update: persistence preserves assignments, not
+frozen style values. Continuous domains and theme changes still apply.
+
+The built-in 1M-row, two-trace test measures complete indexed hit lookup
+(including payload decoding) below 1 ms p95 after activation. GPU readback and
+DOM tooltip rendering are separate costs, not covered by that CPU threshold.
 
 ## Transport v1
 
@@ -286,7 +443,7 @@ per-layer client subscription, or per-row Python callback is used.
 | Table   | Columns                                                                                                                                                                         |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `marks` | `Layer` int, `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int; typed channel slots                                                                                            |
-| `keys`  | `Kind` int (0 group, 1 category), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` group overrides |
+| `keys`  | `Kind` int (0 group, 1 category), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` overrides and `Stat_*` display columns |
 
 - Slots: `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category ids.
   Slots are reused across layers: width is the maximum per-type channel count
@@ -359,8 +516,9 @@ normalized delta contract without that scan. Do not treat the arena benchmark
 as evidence of end-to-end ingestion performance.
 
 Disconnects are terminal with an explicit reopen instruction; automatic
-reconnection is not implemented. Client commands and live spec patches are
-explicitly rejected. Selection/hover/legend UI and generated LOD remain later PRs.
+reconnection is not implemented. Interaction `EVENT` messages are accepted;
+legend callbacks use bounded `EVENT_RESULT` acknowledgements with no references.
+Live spec patches are explicitly rejected. Selection and generated LOD remain later PRs.
 
 ## Renderer and browser boundary
 
@@ -436,6 +594,14 @@ reconfigure another server.
 additional marks. `styling_tick` exercises ticking numeric color, size, opacity
 and colorbar chrome; `group_style_tick` exercises a unified multi-style ticking
 Table map and automatic group symbols through the installed plugin.
+`hover_legend` combines ticking group statistics, last labels, extra hover data,
+unified hover and concurrent zoom/pointer movement. For example:
+
+```sh
+npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
+  --scenario hover_legend --rows 1000000 --groups 40 --rate 10000 --headed
+```
+
 For aggregated scenarios, the requested source row rate is
 not the measured number of resulting marks applied by the client.
 
@@ -470,11 +636,15 @@ not the measured number of resulting marks applied by the client.
 | `interaction`                                | Browser rAF cadence/gaps and main-thread long tasks during zoom       |
 
 Percentiles retain at most 4096 timing samples; aggregate counts, means, and
-maxima cover the whole measurement window. Picking remains unimplemented
-(`pick_ms: null`). Ingestion totals can include queued source updates crossing
+maxima cover the whole measurement window. `pick_ms` is mean end-to-end GPU
+pick/readback latency (null if no pick was requested); `stages.hover_lookup`
+records hit lookup separately, including full decoded payloads. Index activation
+and DOM updates also affect RAF gaps/long tasks. Ingestion totals can include queued source updates crossing
 the measurement boundary; they are not a source-generation-rate certificate.
 
-The chart's **Performance** button enables the live HUD and profiling. Closing
+The **Performance** button is hidden by default. Set `performance_hud=True`
+on a chart (or via `figure.update`) to expose the opt-in live HUD. Clicking it
+enables profiling. Closing
 it stops polling and restores the previous profiling state. Startup latency is
 unavailable if profiling began after first paint. Add `?sonarBenchmark=1` to the
 IDE URL to profile startup as well; `sonar:benchmark` provides a narrow DOM

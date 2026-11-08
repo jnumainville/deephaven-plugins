@@ -52,6 +52,7 @@ def constructors() -> str:
         "from .spec import Axis",
         "from .sources import SourceInput",
         "from deephaven.table import Table",
+        "from .interactions import Callback",
         "",
         "",
     ]
@@ -66,6 +67,17 @@ def constructors() -> str:
             "    axes: Mapping[str, Axis | dict[str, Json]] | None = None,",
             "    style_map: Table | None = None,",
             "    by_style: Sequence[str] | None = None,",
+            "    hover_data: Sequence[str] | None = None,",
+            *[
+                f"    {name}: Callback | None = None,"
+                for name in (
+                    "on_click",
+                    "on_hover",
+                    "on_unhover",
+                    "on_legend_click",
+                    "on_legend_double_click",
+                )
+            ],
             *[
                 f"    {channel}{suffix}: {'Json | Table' if suffix == '_map' else 'Json'} = None,"
                 for channel in styles.STYLE_CHANNELS
@@ -88,6 +100,12 @@ def constructors() -> str:
             "        axes: Named axis definitions.",
             "        style_map: Live Table keyed by by columns with registered style outputs.",
             "        by_style: Automatic group style channels; omitted means color, [] disables.",
+            "        hover_data: Extra source columns carried in the existing marks/keys tables.",
+            "        on_click: Mark-click callback.",
+            "        on_hover: Hover-change callback, throttled by the client.",
+            "        on_unhover: Callback when the pointer leaves a mark.",
+            "        on_legend_click: Legend toggle callback; return False to cancel.",
+            "        on_legend_double_click: Legend isolate callback; return False to cancel.",
             *[
                 f"        {channel}{suffix}: {descriptor.description if not suffix else 'Optional ' + suffix[1:] + ' configuration for ' + channel + '.'}"
                 for channel, descriptor in styles.STYLE_CHANNELS.items()
@@ -109,6 +127,9 @@ def constructors() -> str:
             "    }",
             "    styling = {name: value for name, value in styling.items() if value is not None}",
             f'    return mark(table, "{name}", by=by, columns=columns, row_id=row_id, axes=axes,',
+            "                hover_data=hover_data, on_click=on_click, on_hover=on_hover,",
+            "                on_unhover=on_unhover, on_legend_click=on_legend_click,",
+            "                on_legend_double_click=on_legend_double_click,",
             "                channels={"
             + ", ".join(f'"{c}": {c}' for c in chart.channels)
             + "},",

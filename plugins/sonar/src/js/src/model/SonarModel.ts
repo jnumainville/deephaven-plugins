@@ -12,6 +12,7 @@ import type {
 import { KeyIndex } from './KeyIndex';
 import { MarkArena } from './MarkArena';
 import { PerformanceMonitor } from './PerformanceMonitor';
+import { EventRequests } from './EventRequests';
 
 type SourceFactory = (table: TableHandle) => DeltaSource;
 
@@ -102,6 +103,8 @@ export class SonarModel {
 
   private readonly makeSource: SourceFactory;
 
+  readonly events: EventRequests;
+
   /** Take ownership of the fetched widget; allow transport injection for conformance tests. */
   constructor(
     private readonly api: JsApiEvents,
@@ -109,6 +112,7 @@ export class SonarModel {
     makeSource?: SourceFactory,
     updateIntervalMs = 1000
   ) {
+    this.events = new EventRequests(widget);
     this.makeSource =
       makeSource ??
       (table =>
@@ -155,6 +159,16 @@ export class SonarModel {
           this.api.Widget.EVENT_MESSAGE,
           ({ detail }) => {
             detail.exportedObjects.forEach(reference => reference.close());
+            try {
+              if (this.events.receive(JSON.parse(detail.getDataAsString()))) {
+                return;
+              }
+            } catch (reason) {
+              this.fail(
+                reason instanceof Error ? reason : new Error(String(reason))
+              );
+              return;
+            }
             this.fail(
               new Error(
                 'UNSUPPORTED_MESSAGE: live spec changes are not implemented yet'
@@ -269,6 +283,7 @@ export class SonarModel {
 
   /** Close listeners, pending swaps, subscriptions, tables, then the widget, exactly once. */
   close(): void {
+    this.events.close();
     if (this.disposed) {
       this.listeners.clear();
       return;

@@ -34,6 +34,8 @@ const GROUP_SEQUENCES: Partial<
 
 /** Incremental per-layer style domains and lookups; no DOM or engine subscriptions. */
 export class StyleEncoding {
+  groupSlots?: ReadonlyMap<bigint, number>;
+
   readonly bounds = new Map<string, BoundsIndex>();
 
   readonly domains = new Map<string, readonly [number, number]>();
@@ -228,7 +230,8 @@ export class StyleEncoding {
     }
     const sequence = this.layer.options[`${name}_sequence`];
     if (Array.isArray(sequence) && sequence.length > 0) {
-      const index = this.keys.paletteSlot(group) ?? 0;
+      const index =
+        this.groupSlots?.get(group) ?? this.keys.paletteSlot(group) ?? 0;
       const value = sequence[index % sequence.length];
       if (typeof value === 'string' || typeof value === 'number') return value;
     }
@@ -242,7 +245,9 @@ export class StyleEncoding {
       this.layer.by.length > 0 &&
       this.automatic(name)
     ) {
-      return defaults[paletteIndex(group, defaults.length)];
+      const index =
+        this.groupSlots?.get(group) ?? this.keys.paletteSlot(group) ?? 0;
+      return defaults[index % defaults.length];
     }
     return undefined;
   }

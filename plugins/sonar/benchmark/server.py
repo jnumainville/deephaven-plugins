@@ -29,6 +29,7 @@ def parse_args() -> argparse.Namespace:
             "bar_tick",
             "styling_tick",
             "group_style_tick",
+            "hover_legend",
         ],
         default="line_by",
     )
@@ -60,8 +61,11 @@ def build_figure(args: argparse.Namespace) -> Figure:
     if args.rate:
         batch = args.rate // 10
         clock = time_table("PT0.1S").update("Batch = ii")
-        if args.scenario != "append_only":
-            clock = clock.tail((args.rows + batch - 1) // batch)
+        clock = (
+            clock
+            if args.scenario == "append_only"
+            else clock.tail((args.rows + batch - 1) // batch)
+        )
         offsets = empty_table(batch).update("Offset = ii")
         live = clock.join(offsets).view(
             f"RowId = {args.rows}L + Batch * {batch}L + Offset"
@@ -150,6 +154,19 @@ def build_figure(args: argparse.Namespace) -> Figure:
             row_id="RowId",
             style_map=mapping,
             by_style=["color", "symbol"],
+        )
+    if args.scenario == "hover_legend":
+        return sn.line(
+            source,
+            "X",
+            "Y",
+            by="Trace",
+            row_id="RowId",
+            hover="x_unified",
+            hover_data=["RowId"],
+            legend_stats=["last", "count"],
+            crosshair=True,
+            last_value_labels=True,
         )
     constructor = sn.scatter if args.scenario == "scatter_1m" else sn.line
     return constructor(source, x="X", y="Y", by="Trace", row_id="RowId")

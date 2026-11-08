@@ -11,6 +11,9 @@ import { observeTheme, resolveTheme } from './theme';
 import type { BenchmarkRequest } from '../model/PerformanceMonitor';
 import { FrameScheduler } from './FrameScheduler';
 import { RenderErrors } from './RenderErrors';
+import { ChartNavigation } from './ChartNavigation';
+import { ChromeLayout } from './ChromeLayout';
+import { ChartInteractions, type InteractionChrome } from './ChartInteractions';
 
 export type TickFormatter = (axis: ChartAxis, value: Scalar) => string;
 
@@ -48,7 +51,11 @@ export class ChartController {
 
   private chromeSignature = '';
 
-  private drag?: { id: number; x: number; y: number };
+  private readonly navigation: ChartNavigation;
+
+  readonly interactions: ChartInteractions;
+
+  private readonly chromeLayout: ChromeLayout;
 
   /** Take ownership of one chart surface, not the shared model or GPU device. */
   constructor(
@@ -57,13 +64,42 @@ export class ChartController {
     private readonly model: Pick<
       SonarModel,
       'spec' | 'arena' | 'keys' | 'subscribe' | 'performance'
-    >,
+    > &
+      Partial<Pick<SonarModel, 'events'>>,
     private format: TickFormatter,
     private readonly publish: (chrome: ChartChrome) => void,
     private readonly onError: (error: Error) => void,
-    onVisualError: (error: Error | undefined) => void
+    onVisualError: (error: Error | undefined) => void,
+    onInteraction: (chrome: InteractionChrome) => void = () => undefined
   ) {
     this.errors = new RenderErrors(error => this.fail(error), onVisualError);
+    this.chromeLayout = new ChromeLayout(element, value => {
+      if (this.renderer === undefined) return;
+      this.renderer.chromeMeasurements = value;
+      this.invalidate();
+    });
+    this.navigation = new ChartNavigation(
+      element,
+      () => this.renderer,
+      () => [this.width, this.height],
+      this.invalidate,
+      () => {
+        if (model.performance.enabled) this.inputAt ??= performance.now();
+      },
+      model.spec?.options.interactive !== 'static'
+    );
+    this.interactions = new ChartInteractions(
+      element,
+      model,
+      () => this.renderer,
+      () => this.backend,
+      this.navigation,
+      () => [this.width, this.height],
+      () => this.format,
+      this.invalidate,
+      onInteraction,
+      error => this.errors.report(error)
+    );
     const observer = new ResizeObserver(entries => {
       const rect = entries[0]?.contentRect;
       if (rect === undefined) return;
@@ -90,23 +126,9 @@ export class ChartController {
         }
       })
     );
-    element.addEventListener('wheel', this.wheel, { passive: false });
-    element.addEventListener('pointerdown', this.pointerDown);
-    element.addEventListener('pointermove', this.pointerMove);
-    element.addEventListener('pointerup', this.pointerUp);
-    element.addEventListener('pointercancel', this.pointerUp);
-    element.addEventListener('lostpointercapture', this.pointerUp);
-    element.addEventListener('dblclick', this.reset);
     element.addEventListener('sonar:benchmark', this.benchmark);
     window.addEventListener('resize', this.invalidate);
     this.cleanup.push(() => {
-      element.removeEventListener('wheel', this.wheel);
-      element.removeEventListener('pointerdown', this.pointerDown);
-      element.removeEventListener('pointermove', this.pointerMove);
-      element.removeEventListener('pointerup', this.pointerUp);
-      element.removeEventListener('pointercancel', this.pointerUp);
-      element.removeEventListener('lostpointercapture', this.pointerUp);
-      element.removeEventListener('dblclick', this.reset);
       element.removeEventListener('sonar:benchmark', this.benchmark);
       window.removeEventListener('resize', this.invalidate);
     });
@@ -174,6 +196,8 @@ export class ChartController {
         backend
       );
       this.backend = backend;
+      this.renderer.chromeMeasurements = this.chromeLayout.measurements;
+      this.renderer.onSync = changes => this.interactions.sync(changes);
       this.dataDirty = true;
       this.invalidate();
     } catch (error) {
@@ -227,6 +251,7 @@ export class ChartController {
       }));
       const viewport = this.renderer.viewport(this.width, this.height);
       const colorbars = colorbarChrome(this.renderer, this.format);
+      this.interactions.frame(this.theme);
       const signature = JSON.stringify({
         width,
         height,
@@ -282,97 +307,6 @@ export class ChartController {
     read(this.model.performance.snapshot(this.backend?.bytes));
   };
 
-  /** Zoom around the cursor; Shift limits x and Alt limits y without rewriting data. */
-  private wheel = (event: WheelEvent): void => {
-    if (
-      event.target instanceof Element &&
-      event.target.closest('.sonar-benchmark') !== null
-    ) {
-      return;
-    }
-    const point = this.plotPoint(event.clientX, event.clientY);
-    if (point === undefined) return;
-    if (this.model.performance.enabled) this.inputAt ??= performance.now();
-    event.preventDefault();
-    let unit = 1;
-    if (event.deltaMode === 1) unit = 16;
-    else if (event.deltaMode === 2) unit = this.height;
-    const factor = Math.exp(
-      Math.max(-1, Math.min(1, event.deltaY * unit * 0.001))
-    );
-    let dimension: 'x' | 'y' | undefined;
-    if (event.shiftKey) dimension = 'x';
-    else if (event.altKey) dimension = 'y';
-    this.renderer?.navigate(point.x, point.y, factor, 0, 0, dimension);
-    this.invalidate();
-  };
-
-  private pointerDown = (event: PointerEvent): void => {
-    if (
-      event.target instanceof Element &&
-      event.target.closest('.sonar-benchmark') !== null
-    ) {
-      return;
-    }
-    if (
-      event.button !== 0 ||
-      this.plotPoint(event.clientX, event.clientY) === undefined
-    ) {
-      return;
-    }
-    this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    this.element.setPointerCapture(event.pointerId);
-  };
-
-  /** Pan in transformed coordinates while retaining the manual range on future ticks. */
-  private pointerMove = (event: PointerEvent): void => {
-    if (this.drag?.id !== event.pointerId || this.renderer === undefined) {
-      return;
-    }
-    const viewport = this.renderer.viewport(this.width, this.height);
-    if (viewport.width <= 0 || viewport.height <= 0) return;
-    this.renderer.navigate(
-      0,
-      0,
-      1,
-      (this.drag.x - event.clientX) / viewport.width,
-      (event.clientY - this.drag.y) / viewport.height
-    );
-    this.drag = { ...this.drag, x: event.clientX, y: event.clientY };
-    if (this.model.performance.enabled) this.inputAt ??= performance.now();
-    this.invalidate();
-  };
-
-  private pointerUp = (event: PointerEvent): void => {
-    if (this.drag?.id !== event.pointerId) return;
-    this.drag = undefined;
-    if (this.element.hasPointerCapture(event.pointerId)) {
-      this.element.releasePointerCapture(event.pointerId);
-    }
-  };
-
-  private reset = (event: MouseEvent): void => {
-    if (this.plotPoint(event.clientX, event.clientY) === undefined) return;
-    this.renderer?.reset();
-    this.invalidate();
-  };
-
-  /** Convert client pixels into normalized plot coordinates without clamping outside hits. */
-  private plotPoint(
-    x: number,
-    y: number
-  ): { x: number; y: number } | undefined {
-    if (this.renderer === undefined) return undefined;
-    const rect = this.element.getBoundingClientRect();
-    const viewport = this.renderer.viewport(this.width, this.height);
-    const px = (x - rect.left - viewport.x) / viewport.width;
-    const py = 1 - (y - rect.top - viewport.y) / viewport.height;
-    if (px < 0 || px > 1 || py < 0 || py > 1 || !Number.isFinite(px + py)) {
-      return undefined;
-    }
-    return { x: px, y: py };
-  }
-
   /** Show a terminal, actionable failure and retire browser/GPU resources immediately. */
   private fail(error: Error): void {
     if (this.closed) return;
@@ -389,12 +323,8 @@ export class ChartController {
     this.cleanup.forEach(remove => remove());
     this.releaseDeviceEvents?.();
     this.renderer?.dispose();
-    if (
-      this.drag !== undefined &&
-      this.element.hasPointerCapture(this.drag.id)
-    ) {
-      this.element.releasePointerCapture(this.drag.id);
-    }
-    this.drag = undefined;
+    this.navigation.close();
+    this.chromeLayout.close();
+    this.interactions.close();
   }
 }

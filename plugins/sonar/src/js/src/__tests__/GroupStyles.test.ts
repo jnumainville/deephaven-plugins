@@ -3,6 +3,7 @@ import { MarkArena } from '../model/MarkArena';
 import { KeyIndex } from '../model/KeyIndex';
 import { StyleEncoding, STYLE_NAMES } from '../render/StyleEncoding';
 import { writeStyleUniforms } from '../render/StyleUniforms';
+import { GroupStyles } from '../render/GroupStyles';
 import type { SonarTheme } from '../render/Backend';
 import type { Json, Layer } from '../spec/sonar-spec';
 import { marks, keys, spec } from './fixtures';
@@ -19,6 +20,72 @@ const theme: SonarTheme = {
   lineWidth: 2,
   pointRadius: 3,
 };
+
+it.each([false, true])(
+  'applies persistence to every automatic style and explicit sequence (%s)',
+  persistent => {
+    const current = scene({ by_style: [...STYLE_NAMES] });
+    const ids = [BigInt(11), BigInt(21)];
+    current.dictionary.apply({
+      type: 'snapshot',
+      rows: keys(ids.map(id => ({ id }))),
+    });
+    const assignments = new GroupStyles(current.dictionary);
+    const groups = ids.map((group, i) => ({
+      id: `0/0/${group}`,
+      layer: 0,
+      group,
+      point: true,
+      palette: i,
+      slots: [0],
+    }));
+    assignments.update(groups, persistent);
+    current.encoding.groupSlots = assignments.slots;
+    const before = new Map(
+      STYLE_NAMES.filter(name => name !== 'color').map(name => [
+        name,
+        current.encoding.group(name, ids[1], 0),
+      ])
+    );
+    const sequences = scene(
+      Object.fromEntries(
+        STYLE_NAMES.map(name => [
+          `${name}_sequence`,
+          name === 'color' ? ['red', 'blue'] : [1, 2],
+        ])
+      )
+    );
+    sequences.encoding.groupSlots = assignments.slots;
+    assignments.update(groups.slice(1), persistent);
+    const expectedColor = persistent ? 'blue' : 'red';
+    const expectedNumber = persistent ? 2 : 1;
+    for (const name of STYLE_NAMES) {
+      expect(sequences.encoding.group(name, ids[1], 0)).toBe(
+        name === 'color' ? expectedColor : expectedNumber
+      );
+      if (name !== 'color') {
+        const after = current.encoding.group(name, ids[1], 0);
+        if (persistent) expect(after).toBe(before.get(name));
+        else expect(after).not.toBe(before.get(name));
+      }
+    }
+    assignments.update(groups, persistent);
+    for (const [name, value] of before) {
+      expect(current.encoding.group(name, ids[1], 0)).toBe(value);
+    }
+    const row = keys([{ id: ids[1], row: 1 }]);
+    current.dictionary.apply({
+      type: 'delta',
+      added: keys([]),
+      modified: {
+        ...row,
+        columns: new Map([...row.columns, ['Style_size', Float64Array.of(15)]]),
+      },
+      removed: new Float64Array(),
+    });
+    expect(current.encoding.group('size', ids[1], 0)).toBe(15);
+  }
+);
 
 /** Build group styling with no per-row styling channels or buffers. */
 function scene(options: Record<string, Json> = {}) {
@@ -39,7 +106,7 @@ function scene(options: Record<string, Json> = {}) {
         layer: layer.id,
         group: id,
         grouped: true,
-        palette: dictionary.paletteSlot(id) ?? 0,
+        palette: dictionary.paletteSlot(id) ?? Number(id - BigInt(1)),
         slots: [0],
         point: true,
       },
@@ -77,7 +144,7 @@ it('preserves default group colors, disables them explicitly and allocates no ro
   expect(disabled.encoding.bounds.size).toBe(0);
 });
 
-it('automatically distinguishes groups by multiple channels with stable identity assignments', () => {
+it('automatically distinguishes groups through shared assignment slots', () => {
   const options = { by_style: [...STYLE_NAMES] };
   const first = scene(options);
   const recreated = scene(options);
@@ -89,6 +156,11 @@ it('automatically distinguishes groups by multiple channels with stable identity
     type: 'snapshot',
     rows: keys([{ id: BigInt(2) }, { id: BigInt(1) }]),
   });
+  first.encoding.groupSlots = new Map([
+    [BigInt(1), 0],
+    [BigInt(2), 1],
+  ]);
+  recreated.encoding.groupSlots = first.encoding.groupSlots;
   for (const name of STYLE_NAMES.filter(value => value !== 'color')) {
     expect(first.encoding.group(name, BigInt(1), 0)).toBe(
       recreated.encoding.group(name, BigInt(1), 0)

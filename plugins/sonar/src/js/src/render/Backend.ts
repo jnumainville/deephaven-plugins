@@ -61,10 +61,15 @@ export interface LayerFrame {
   readonly x: AxisScale;
   readonly y: AxisScale;
   readonly viewport: Viewport;
+  readonly hidden?: ReadonlySet<string>;
+  readonly highlighted?: string;
+  readonly dimOpacity?: number;
+  readonly styleSlots?: ReadonlyMap<bigint, number>;
 }
 
 /** Narrow rendering seam shared by the GPU implementation and deterministic tests. */
 export interface Backend {
+  pick?: (x: number, y: number) => Promise<number | undefined>;
   sync: (
     arena: MarkArena,
     changes: ArenaChanges,

@@ -44,6 +44,7 @@ struct Vertex {
   @location(2) @interpolate(flat) valid: u32,
   @location(3) @interpolate(flat) solid: u32,
   @location(4) @interpolate(flat) color: vec4<f32>,
+  @location(5) @interpolate(flat) slot: u32,
 }
 ${STYLE_SHADER}
 
@@ -169,6 +170,7 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
     validValue(xs[pair.y], frame.xType, frame.x) &&
     validValue(ys[pair.y], frame.yType, frame.y);
   var output: Vertex;
+  output.slot = pair.x + 1u;
   output.color = rowColor(pair.x);
   output.color.a *= rowOpacity(pair.x);
   let radius = rowRadius(pair.x);
@@ -298,7 +300,7 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
   return output;
 }
 
-@fragment fn fragment(input: Vertex) -> @location(0) vec4<f32> {
+fn shade(input: Vertex) -> vec4<f32> {
   if input.valid == 0u { discard; }
   if input.solid != 0u {
     return vec4<f32>(input.color.rgb * input.color.a, input.color.a);
@@ -323,5 +325,15 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
   let alpha = input.color.a * (1.0 - smoothstep(-0.5, 0.5, distance));
   if alpha <= 0.0 { discard; }
   return vec4<f32>(input.color.rgb * alpha, alpha);
+}
+
+@fragment fn fragment(input: Vertex) -> @location(0) vec4<f32> {
+  return shade(input);
+}
+
+@fragment fn pickFragment(input: Vertex) -> @location(0) u32 {
+  let color = shade(input);
+  if color.a <= 0.0 { discard; }
+  return input.slot;
 }
 `;

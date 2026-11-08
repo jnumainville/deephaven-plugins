@@ -18,6 +18,7 @@ export interface KeyEntry {
   readonly order: bigint;
   readonly by: readonly (string | null)[];
   readonly styles: Readonly<Record<string, string | number>>;
+  readonly stats?: Readonly<Record<string, string>>;
 }
 
 /** Decode a dictionary row, rejecting invalid metadata rather than hiding it. */
@@ -67,7 +68,19 @@ function entry(batch: RowBatch, index: number): KeyEntry {
       styles[name.slice(6)] = value;
     }
   }
-  return { kind, layer, axis, id, key, label, order, by, styles };
+  const stats: Record<string, string> = {};
+  for (const [name, values] of [...batch.columns].filter(([keyName]) =>
+    keyName.startsWith('Stat_')
+  )) {
+    const value = values[index];
+    if (value !== null) {
+      if (typeof value !== 'string') {
+        throw new Error('INVALID_KEY_ROW: invalid statistic');
+      }
+      stats[name.slice(5)] = value;
+    }
+  }
+  return { kind, layer, axis, id, key, label, order, by, styles, stats };
 }
 
 /** Address one layer/axis descriptor independently of physical dictionary row keys. */

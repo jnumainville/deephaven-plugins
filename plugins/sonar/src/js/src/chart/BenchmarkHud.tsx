@@ -8,14 +8,16 @@ import type {
 export default function BenchmarkHud({
   container,
   monitor,
+  enabled = false,
 }: {
   container: RefObject<HTMLDivElement>;
   monitor: PerformanceMonitor;
-}): JSX.Element {
+  enabled?: boolean;
+}): JSX.Element | null {
   const [visible, setVisible] = useState(false);
   const [metrics, setMetrics] = useState<PerformanceSnapshot>();
   useEffect(() => {
-    if (!visible) return undefined;
+    if (!enabled || !visible) return undefined;
     const profiling = monitor;
     const previous = profiling.enabled;
     profiling.enabled = true;
@@ -31,7 +33,8 @@ export default function BenchmarkHud({
       window.clearInterval(timer);
       profiling.enabled = previous;
     };
-  }, [container, monitor, visible]);
+  }, [container, monitor, visible, enabled]);
+  if (!enabled) return null;
   return (
     <div className="sonar-benchmark">
       <button

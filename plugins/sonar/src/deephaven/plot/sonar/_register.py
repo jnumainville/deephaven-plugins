@@ -10,6 +10,7 @@ from deephaven.plugin.utilities import DheSafeCallbackWrapper, create_js_plugin
 
 from .errors import SonarError
 from .figure import Figure
+from .interactions import EVENTS
 
 NAME = "deephaven.plot.sonar.Figure"
 
@@ -17,17 +18,51 @@ NAME = "deephaven.plot.sonar.Figure"
 class FigureConnection(MessageStream):
     """Keep one client's stream alive without owning the shared figure's lifetime."""
 
-    def __init__(self, figure: Figure) -> None:
+    def __init__(self, figure: Figure, connection: MessageStream) -> None:
         """Retain this connection's figure until the client disconnects."""
         self._figure: Figure | None = figure
+        self._connection = connection
 
     def on_data(self, payload: bytes, references: list[object]) -> None:
-        """Reject commands until interaction and live-spec protocols are implemented."""
+        """Dispatch bounded interaction callbacks without accepting live-spec commands."""
         if self._figure is None:
             raise SonarError("CONNECTION_CLOSED", "The Sonar stream is closed")
-        raise SonarError(
-            "UNSUPPORTED_MESSAGE", "Client commands are not implemented yet"
+        if references or len(payload) > 65536:
+            raise SonarError(
+                "INVALID_MESSAGE", "Events cannot carry exports or exceed 64 KiB"
+            )
+        message = json.loads(payload)
+        if not isinstance(message, dict) or message.get("type") != "EVENT":
+            raise SonarError("UNSUPPORTED_MESSAGE", "Expected an EVENT")
+        name, layer, request = (
+            message.get("name"),
+            message.get("layer"),
+            message.get("request"),
         )
+        data = message.get("payload")
+        if (
+            not isinstance(name, str)
+            or name not in EVENTS
+            or type(layer) is not int
+            or type(request) is not int
+            or (data is not None and not isinstance(data, dict))
+        ):
+            raise SonarError("INVALID_MESSAGE", "Malformed interaction event")
+        if layer not in self._figure._bindings:
+            raise SonarError("INVALID_MESSAGE", "Unknown interaction layer")
+        handlers = self._figure._handlers.get(layer)
+        accepted = handlers.dispatch(name, data) if handlers is not None else True
+        if request:
+            self._connection.on_data(
+                json.dumps(
+                    {
+                        "type": "EVENT_RESULT",
+                        "request": request,
+                        "accepted": accepted,
+                    }
+                ).encode("utf-8"),
+                [],
+            )
 
     def on_close(self) -> None:
         """Release only this connection's reference, never close a shared figure."""
@@ -59,7 +94,7 @@ class FigureType(BidirectionalObjectType):
             separators=(",", ":"),
         ).encode("utf-8")
         connection.on_data(payload, [tables["marks"], tables["keys"]])
-        return FigureConnection(obj)
+        return FigureConnection(obj, connection)
 
 
 class SonarRegistration(Registration):

@@ -1,6 +1,6 @@
 import { getOrThrow } from '@deephaven/utils';
 import type { KeyIndex } from '../model/KeyIndex';
-import type { MarkArena } from '../model/MarkArena';
+import type { ArenaChanges, MarkArena } from '../model/MarkArena';
 import type { Axis, Layer, Spec } from '../spec/sonar-spec';
 import type { Extent } from './BoundsIndex';
 import {
@@ -11,6 +11,8 @@ import {
 } from './AxisScale';
 import { MarkSpacing, connectedSlots, positionChannels } from './MarkChannels';
 import { rendererAxes, type AxisState } from './RendererAxes';
+import { rendererViewport, type ChromeMeasurements } from './RendererViewport';
+import { GroupStyles } from './GroupStyles';
 import { StyleEncoding, STYLE_NAMES } from './StyleEncoding';
 import type {
   Backend,
@@ -33,11 +35,23 @@ export interface ChartAxis {
 
 /** Coordinate model and incremental draw orchestration, usable without DOM or GPU. */
 export class SonarRenderer {
-  private readonly axes: Map<string, AxisState>;
+  readonly axes: Map<string, AxisState>;
 
-  private readonly groups = new Map<string, DrawGroup>();
+  readonly groups = new Map<string, DrawGroup>();
 
-  private readonly layers: Map<number, Layer>;
+  readonly layers: Map<number, Layer>;
+
+  readonly hidden = new Set<string>();
+
+  highlighted?: string;
+
+  chromeMeasurements?: ChromeMeasurements;
+
+  readonly assignments: GroupStyles;
+
+  onSync?: (changes: ArenaChanges) => void;
+
+  readonly pane: string;
 
   private initial = true;
 
@@ -45,7 +59,7 @@ export class SonarRenderer {
 
   private readonly spacing = new MarkSpacing();
 
-  private readonly styles = new Map<number, StyleEncoding>();
+  readonly styles = new Map<number, StyleEncoding>();
 
   /** Validate only today's render capabilities; preserve the unrestricted wire grammar. */
   constructor(
@@ -54,12 +68,14 @@ export class SonarRenderer {
     private readonly keys: KeyIndex,
     private readonly backend: Backend
   ) {
+    this.assignments = new GroupStyles(keys);
     if (spec.layout.kind !== 'pane' || spec.panes.length !== 1) {
       throw new Error(
         'UNSUPPORTED_LAYOUT: recursive pane rendering arrives in PR 9'
       );
     }
     const pane = spec.panes[0];
+    this.pane = pane.id;
     if (pane.coords !== 'cartesian') {
       throw new Error(`UNSUPPORTED_COORDINATES: ${pane.coords}`);
     }
@@ -229,17 +245,6 @@ export class SonarRenderer {
       changed.push(description);
     }
 
-    if (categoriesChanged) {
-      for (const [id, description] of this.groups) {
-        const group = BigInt(id.split('/')[2]);
-        const palette = this.keys.paletteSlot(group) ?? 0;
-        if (description.palette !== palette) {
-          const updated = { ...description, palette };
-          this.groups.set(id, updated);
-          changed.push(updated);
-        }
-      }
-    }
     this.backend.sync(
       this.arena,
       changes,
@@ -249,6 +254,7 @@ export class SonarRenderer {
     );
     this.keyRevision = this.keys.categoryRevision;
     this.initial = false;
+    this.onSync?.(changes);
   }
 
   /** Expose only active continuous color scales; no colorbar resources for plain charts. */
@@ -303,20 +309,14 @@ export class SonarRenderer {
 
   /** Leave CSS-pixel margins for DOM labels; GPU viewports use device pixels. */
   viewport(width: number, height: number): Viewport {
-    const margins = { left: 12, right: 12, top: 12, bottom: 12 };
-    for (const axis of this.chartAxes()) {
-      margins[axis.side] = Math.max(
-        margins[axis.side],
-        axis.offset + (axis.dimension === 'x' ? 44 : 64)
-      );
-    }
-    margins.right += this.colorbars().length * 80;
-    return {
-      x: margins.left,
-      y: margins.top,
-      width: Math.max(0, width - margins.left - margins.right),
-      height: Math.max(0, height - margins.top - margins.bottom),
-    };
+    return rendererViewport(
+      this.chartAxes(),
+      this.colorbars().length,
+      this.spec.options.legend,
+      width,
+      height,
+      this.chromeMeasurements
+    );
   }
 
   /** Render with resolved transforms; the backend needs no access to the page. */
@@ -327,6 +327,14 @@ export class SonarRenderer {
     theme: SonarTheme
   ): void {
     const viewport = this.viewport(width, height);
+    this.assignments.update(
+      this.groups.values(),
+      this.spec.options.style_persistent === true
+    );
+    for (const style of this.styles.values()) {
+      style.groupSlots = this.assignments.slots;
+    }
+    const dimOpacity = this.spec.options.legend_dim_opacity;
     const physical = {
       x: viewport.x * pixelRatio,
       y: viewport.y * pixelRatio,
@@ -338,6 +346,10 @@ export class SonarRenderer {
       Math.round(height * pixelRatio),
       [...this.layers.values()].map(layer => ({
         layer: layer.id,
+        hidden: this.hidden,
+        highlighted: this.highlighted,
+        dimOpacity: typeof dimOpacity === 'number' ? dimOpacity : 0.3,
+        styleSlots: this.assignments.slots,
         viewport: physical,
         x: this.scale(layer.x_axis),
         y: this.scale(layer.y_axis),

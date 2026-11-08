@@ -8,7 +8,7 @@ export interface PerformanceSnapshot {
   first_paint_ms: number | null;
   vram_mb: number;
   gpu_ms_per_frame: number | null;
-  pick_ms: null;
+  pick_ms: number | null;
   stages: Record<
     string,
     { count: number; mean_ms: number; p95_ms: number; max_ms: number }
@@ -119,7 +119,7 @@ export class PerformanceMonitor {
       first_paint_ms: this.firstPaint,
       vram_mb: vramBytes / 1048576,
       gpu_ms_per_frame: stages.gpu_frame?.mean_ms ?? null,
-      pick_ms: null,
+      pick_ms: stages.gpu_pick?.mean_ms ?? null,
       stages,
     };
   }

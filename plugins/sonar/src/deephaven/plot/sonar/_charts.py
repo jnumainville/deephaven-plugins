@@ -11,6 +11,7 @@ from .errors import Json
 from .spec import Axis
 from .sources import SourceInput
 from deephaven.table import Table
+from .interactions import Callback
 
 
 def line(
@@ -24,6 +25,12 @@ def line(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -74,6 +81,12 @@ def line(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -163,6 +176,12 @@ def line(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -180,6 +199,12 @@ def scatter(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -230,6 +255,12 @@ def scatter(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -319,6 +350,12 @@ def scatter(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -336,6 +373,12 @@ def bar(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -386,6 +429,12 @@ def bar(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -475,6 +524,12 @@ def bar(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -492,6 +547,12 @@ def area(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -542,6 +603,12 @@ def area(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -631,6 +698,12 @@ def area(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -651,6 +724,12 @@ def ohlc(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -704,6 +783,12 @@ def ohlc(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -793,6 +878,12 @@ def ohlc(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x, "open": open, "high": high, "low": low, "close": close},
         **styling,
         **options,
@@ -813,6 +904,12 @@ def candlestick(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -866,6 +963,12 @@ def candlestick(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -955,6 +1058,12 @@ def candlestick(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x, "open": open, "high": high, "low": low, "close": close},
         **styling,
         **options,
@@ -971,6 +1080,12 @@ def histogram(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -1020,6 +1135,12 @@ def histogram(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -1109,6 +1230,12 @@ def histogram(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x},
         **styling,
         **options,
@@ -1126,6 +1253,12 @@ def heatmap(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
+    hover_data: Sequence[str] | None = None,
+    on_click: Callback | None = None,
+    on_hover: Callback | None = None,
+    on_unhover: Callback | None = None,
+    on_legend_click: Callback | None = None,
+    on_legend_double_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -1176,6 +1309,12 @@ def heatmap(
         axes: Named axis definitions.
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
+        hover_data: Extra source columns carried in the existing marks/keys tables.
+        on_click: Mark-click callback.
+        on_hover: Hover-change callback, throttled by the client.
+        on_unhover: Callback when the pointer leaves a mark.
+        on_legend_click: Legend toggle callback; return False to cancel.
+        on_legend_double_click: Legend isolate callback; return False to cancel.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -1265,6 +1404,12 @@ def heatmap(
         columns=columns,
         row_id=row_id,
         axes=axes,
+        hover_data=hover_data,
+        on_click=on_click,
+        on_hover=on_hover,
+        on_unhover=on_unhover,
+        on_legend_click=on_legend_click,
+        on_legend_double_click=on_legend_double_click,
         channels={"x": x, "y": y},
         **styling,
         **options,

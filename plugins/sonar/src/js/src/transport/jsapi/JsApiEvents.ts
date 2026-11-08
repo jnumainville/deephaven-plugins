@@ -30,4 +30,5 @@ export interface TableHandle {
 export type WidgetHandle = Pick<
   dh.Widget,
   'exportedObjects' | 'getDataAsString' | 'addEventListener' | 'close'
->;
+> &
+  Partial<Pick<dh.Widget, 'sendMessage'>>;

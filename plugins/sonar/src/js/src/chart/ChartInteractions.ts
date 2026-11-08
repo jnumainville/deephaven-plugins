@@ -1,0 +1,372 @@
+import type { SonarModel } from '../model/SonarModel';
+import type { ArenaChanges } from '../model/MarkArena';
+import type { SonarRenderer } from '../render/SonarRenderer';
+import type { SonarTheme } from '../render/Backend';
+import type { WebGpuBackend } from '../render/WebGpuBackend';
+import { legendState } from './LegendState';
+import type { ChartNavigation } from './ChartNavigation';
+import type { TickFormatter } from './ChartController';
+import { HoverQueries } from './HoverQueries';
+import type { HitResult } from './HitValues';
+
+export interface LegendItem {
+  readonly id: string;
+  readonly layer: number;
+  readonly group: Readonly<Record<string, string | null>>;
+  readonly label: string;
+  readonly color: string;
+  readonly hidden: boolean;
+  readonly stats: Readonly<Record<string, string>>;
+  readonly last?: { y: number; label: string };
+}
+
+export interface InteractionChrome {
+  readonly items: readonly LegendItem[];
+  readonly hits: readonly HitResult[];
+  readonly pointer?: { x: number; y: number };
+  readonly loading: boolean;
+}
+
+type Model = Pick<SonarModel, 'spec' | 'arena' | 'keys' | 'performance'> &
+  Partial<Pick<SonarModel, 'events'>>;
+
+/** Own lazy hover work, stable visibility and widget callbacks without additional tables. */
+export class ChartInteractions {
+  private readonly queries?: HoverQueries;
+
+  private hits: readonly HitResult[] = [];
+
+  private items: readonly LegendItem[] = [];
+
+  private pointer?: { x: number; y: number };
+
+  private client?: { x: number; y: number };
+
+  private timer?: ReturnType<typeof setTimeout>;
+
+  private generation = 0;
+
+  private pending = false;
+
+  private closed = false;
+
+  private signature = '';
+
+  private pressed?: { x: number; y: number };
+
+  constructor(
+    private readonly element: HTMLDivElement,
+    private readonly model: Model,
+    private readonly renderer: () => SonarRenderer | undefined,
+    backend: () => WebGpuBackend | undefined,
+    private readonly navigation: ChartNavigation,
+    private readonly size: () => readonly [number, number],
+    private readonly format: () => TickFormatter,
+    private readonly invalidate: () => void,
+    private readonly publish: (chrome: InteractionChrome) => void,
+    private readonly error: (reason: Error) => void
+  ) {
+    if (model.arena === undefined) return;
+    const options = model.spec?.options ?? {};
+    const full =
+      options.interactive === undefined || options.interactive === 'full';
+    const hovering =
+      options.hover === undefined ? full : options.hover !== false;
+    const clicks =
+      full &&
+      model.spec?.layers.some(
+        layer =>
+          Array.isArray(layer.options.events) &&
+          layer.options.events.includes('on_click')
+      ) === true;
+    if (hovering || clicks || options.last_value_labels === true) {
+      this.queries = new HoverQueries(
+        renderer,
+        backend,
+        model.arena,
+        model.keys,
+        format,
+        error,
+        () => this.schedule(),
+        model.performance
+      );
+    }
+    if (hovering) {
+      element.addEventListener('pointermove', this.move);
+      element.addEventListener('pointerleave', this.leave);
+    }
+    if (clicks) {
+      element.addEventListener('pointerdown', this.down);
+      element.addEventListener('click', this.click);
+    }
+  }
+
+  sync(changes: ArenaChanges): void {
+    this.queries?.sync(changes);
+  }
+
+  /** Publish live dictionary statistics and last labels only after a successful frame. */
+  frame(theme: SonarTheme): void {
+    const renderer = this.renderer();
+    if (renderer === undefined) return;
+    this.items = legendState(
+      renderer,
+      this.model.keys,
+      this.model.spec,
+      theme,
+      slot => this.queries?.hit(slot),
+      this.format()
+    );
+    this.emit();
+    this.schedule();
+  }
+
+  private emit(): void {
+    const chrome = {
+      items: this.items,
+      hits: this.hits,
+      pointer: this.pointer,
+      loading: this.queries?.loading ?? false,
+    };
+    const signature = JSON.stringify(chrome);
+    if (signature === this.signature) return;
+    this.signature = signature;
+    this.publish(chrome);
+  }
+
+  private event(
+    name: string,
+    layer: number,
+    payload: unknown,
+    acknowledge = false
+  ): Promise<boolean> {
+    const handlers = this.model.spec?.layers.find(l => l.id === layer)?.options
+      .events;
+    if (!Array.isArray(handlers) || !handlers.includes(name)) {
+      return Promise.resolve(true);
+    }
+    if (this.model.events === undefined) {
+      return Promise.reject(new Error('EVENT_TRANSPORT_UNAVAILABLE'));
+    }
+    return this.model.events.send(name, layer, payload, acknowledge);
+  }
+
+  async legend(id: string, isolate = false): Promise<void> {
+    const renderer = this.renderer();
+    const item = this.items.find(value => value.id === id);
+    if (renderer === undefined || item === undefined) return;
+    try {
+      const accepted = await this.event(
+        isolate ? 'on_legend_double_click' : 'on_legend_click',
+        item.layer,
+        { group: item.group, layer: item.layer },
+        true
+      );
+      if (this.closed || !accepted) return;
+      if (isolate) {
+        const others = this.items.filter(value => value.id !== id);
+        const isolated =
+          others.every(value => renderer.hidden.has(value.id)) &&
+          !renderer.hidden.has(id);
+        renderer.hidden.clear();
+        if (!isolated) others.forEach(value => renderer.hidden.add(value.id));
+      } else if (renderer.hidden.has(id)) renderer.hidden.delete(id);
+      else renderer.hidden.add(id);
+      this.generation += 1;
+      this.invalidate();
+    } catch (reason) {
+      if (!this.closed) {
+        this.error(
+          reason instanceof Error ? reason : new Error(String(reason))
+        );
+      }
+    }
+  }
+
+  highlight(id: string | undefined): void {
+    const renderer = this.renderer();
+    if (renderer === undefined) return;
+    renderer.highlighted =
+      this.model.spec?.options.legend_highlight === false ? undefined : id;
+    this.invalidate();
+  }
+
+  private move = (event: PointerEvent): void => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.sonar-tooltip') !== null
+    ) {
+      this.client = undefined;
+      this.generation += 1;
+      if (this.timer !== undefined) clearTimeout(this.timer);
+      this.timer = undefined;
+      return;
+    }
+    if (
+      event.target instanceof Element &&
+      event.target.closest('[data-sonar-chrome]') !== null
+    ) {
+      this.leave();
+      return;
+    }
+    this.client = { x: event.clientX, y: event.clientY };
+    this.generation += 1;
+    this.schedule();
+  };
+
+  private schedule(): void {
+    if (
+      this.closed ||
+      this.client === undefined ||
+      this.queries === undefined ||
+      this.timer !== undefined
+    ) {
+      return;
+    }
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.hover();
+    }, 16);
+  }
+
+  private async hover(): Promise<void> {
+    if (
+      this.pending ||
+      this.client === undefined ||
+      this.queries === undefined
+    ) {
+      return;
+    }
+    const { client } = this;
+    const point = this.navigation.point(client.x, client.y);
+    if (point === undefined || this.navigation.dragging) {
+      this.clear();
+      return;
+    }
+    const options = this.model.spec?.options ?? {};
+    const mode =
+      options.hover ??
+      (options.interactive === undefined || options.interactive === 'full'
+        ? 'closest'
+        : false);
+    if (mode === false) return;
+    const rect = this.element.getBoundingClientRect();
+    const pointer = { x: client.x - rect.left, y: client.y - rect.top };
+    const [width, height] = this.size();
+    const { generation } = this;
+    this.pending = true;
+    try {
+      const started = performance.now();
+      const hits =
+        mode === 'x' || mode === 'x_unified'
+          ? this.queries.x(
+              point.x,
+              point.y,
+              mode === 'x_unified',
+              width,
+              height
+            )
+          : await this.queries.closest(
+              pointer.x,
+              pointer.y,
+              window.devicePixelRatio || 1
+            );
+      this.model.performance.record(
+        'hover_lookup',
+        performance.now() - started
+      );
+      if (this.closed || generation !== this.generation) return;
+      const previous = this.hits[0];
+      this.hits = hits;
+      this.pointer = pointer;
+      const next = hits[0];
+      if (previous?.row !== next?.row || previous?.layer !== next?.layer) {
+        if (previous !== undefined) {
+          await this.event('on_unhover', previous.layer, null);
+        }
+        if (next !== undefined) await this.event('on_hover', next.layer, next);
+      }
+      this.emit();
+    } catch (reason) {
+      if (!this.closed) {
+        this.error(
+          reason instanceof Error ? reason : new Error(String(reason))
+        );
+      }
+    } finally {
+      this.pending = false;
+      if (!this.closed && generation !== this.generation) this.schedule();
+    }
+  }
+
+  private clear(): void {
+    const previous = this.hits[0];
+    this.hits = [];
+    this.pointer = undefined;
+    this.emit();
+    if (previous !== undefined) {
+      this.event('on_unhover', previous.layer, null).catch(reason =>
+        this.error(reason instanceof Error ? reason : new Error(String(reason)))
+      );
+    }
+  }
+
+  private leave = (): void => {
+    this.client = undefined;
+    this.generation += 1;
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.clear();
+  };
+
+  private down = (event: PointerEvent): void => {
+    this.pressed = { x: event.clientX, y: event.clientY };
+  };
+
+  private click = async (event: MouseEvent): Promise<void> => {
+    if (
+      this.pressed === undefined ||
+      Math.hypot(
+        event.clientX - this.pressed.x,
+        event.clientY - this.pressed.y
+      ) > 4 ||
+      this.navigation.point(event.clientX, event.clientY) === undefined
+    ) {
+      return;
+    }
+    const rect = this.element.getBoundingClientRect();
+    const { generation } = this;
+    try {
+      const hits = await this.queries?.closest(
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+        window.devicePixelRatio || 1
+      );
+      if (
+        this.closed ||
+        generation !== this.generation ||
+        hits?.[0] === undefined
+      ) {
+        return;
+      }
+      await this.event('on_click', hits[0].layer, hits[0]);
+    } catch (reason) {
+      if (!this.closed) {
+        this.error(
+          reason instanceof Error ? reason : new Error(String(reason))
+        );
+      }
+    }
+  };
+
+  close(): void {
+    this.closed = true;
+    this.generation += 1;
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.queries?.close();
+    this.element.removeEventListener('pointermove', this.move);
+    this.element.removeEventListener('pointerleave', this.leave);
+    this.element.removeEventListener('pointerdown', this.down);
+    this.element.removeEventListener('click', this.click);
+  }
+}

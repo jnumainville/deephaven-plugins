@@ -9,6 +9,7 @@ from typing import Literal
 from .errors import SonarError
 from .figure import Binding, Figure
 from .spec import Axis, Layer, Layout, Pane, Spec
+from .interactions import Handlers
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ def _emit(tree: Node, figures: Sequence[Figure]) -> Figure:
     panes: list[Pane] = []
     layers: list[Layer] = []
     bindings: dict[int, Binding] = {}
+    handlers: dict[int, Handlers] = {}
     next_id = max(l.id for fig in figures for l in fig._spec.layers) + 1
 
     def visit(node: Node) -> Layout:
@@ -94,6 +96,11 @@ def _emit(tree: Node, figures: Sequence[Figure]) -> Figure:
                 next_id += 1
             layers.append(replace(layer, id=layer_id))
             bindings[layer_id] = binding
+            owner = next(
+                (fig for fig in figures if fig._bindings.get(layer.id) is binding), None
+            )
+            if owner is not None and layer.id in owner._handlers:
+                handlers[layer_id] = owner._handlers[layer.id]
             ids.append(layer_id)
         pane_id = f"p{len(panes)}"
         panes.append(replace(node.pane, id=pane_id, layers=tuple(ids)))
@@ -113,6 +120,7 @@ def _emit(tree: Node, figures: Sequence[Figure]) -> Figure:
             levels,
         ),
         bindings,
+        handlers,
     )
 
 

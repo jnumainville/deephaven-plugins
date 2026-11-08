@@ -1,7 +1,7 @@
 import golden from '../../../test/golden/line.json';
 import { MarkArena } from '../src/model/MarkArena';
 import { KeyIndex } from '../src/model/KeyIndex';
-import type { Spec } from '../src/spec/sonar-spec';
+import type { Spec, Json } from '../src/spec/sonar-spec';
 import { validateSpec } from '../src/spec/validateSpec';
 import { SonarRenderer } from '../src/render/SonarRenderer';
 import { WebGpuBackend } from '../src/render/WebGpuBackend';
@@ -30,6 +30,7 @@ export interface SceneOptions {
   rolling?: boolean;
   profiling?: boolean;
   styled?: boolean;
+  chart?: Record<string, Json>;
 }
 
 /** Build production-shaped rows without depending on Jest or a running engine. */
@@ -106,12 +107,14 @@ export class SceneModel {
     const value = validateSpec(JSON.parse(JSON.stringify(golden.spec)));
     this.spec = {
       ...value,
+      options: { ...value.options, legend: false, ...options.chart },
       layers: [
         {
           ...value.layers[0],
           mark: options.point === true ? 'scatter' : 'line',
           options: {
             ...value.layers[0].options,
+            ...options.chart,
             style_keys: options.styled === true,
           },
           channels: {

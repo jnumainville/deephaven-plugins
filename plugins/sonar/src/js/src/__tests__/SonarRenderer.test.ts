@@ -16,8 +16,9 @@ const theme: SonarTheme = {
 };
 
 /** Drive the real coordinate model through a minimal backend acceptance seam. */
-function setup() {
-  const value = spec();
+function setup(options = {}) {
+  const base = spec();
+  const value = { ...base, options: { ...base.options, ...options } };
   const arena = new MarkArena(value);
   const index = new KeyIndex();
   const backend: jest.Mocked<Backend> = {
@@ -29,6 +30,67 @@ function setup() {
   index.apply({ type: 'snapshot', rows: keys([{ id: BigInt(7) }]) });
   return { renderer, arena, index, backend };
 }
+
+it('reserves measured legend/last-label lanes and forwards uniform-only dimming', () => {
+  const { renderer, arena, backend } = setup({
+    legend: 'right',
+    legend_dim_opacity: 0.8,
+  });
+
+  arena.apply({ type: 'snapshot', rows: marks([{ id: BigInt(1) }]) });
+  renderer.sync();
+  renderer.chromeMeasurements = {
+    legendWidth: 230,
+    legendHeight: 74,
+    lastWidth: 90,
+    colorbarWidth: 0,
+  };
+  renderer.highlighted = 'another-group';
+  renderer.draw(800, 400, 1, theme);
+  const frame = backend.draw.mock.calls[0][2][0];
+  expect(frame.dimOpacity).toBe(0.8);
+  expect(frame.highlighted).toBe('another-group');
+  expect(
+    frame.viewport.x + frame.viewport.width + 90 + 230
+  ).toBeLessThanOrEqual(800);
+  expect(backend.sync).toHaveBeenCalledTimes(1);
+});
+
+it.each(['visible', 'persistent'])(
+  'updates drawn color slots without reuploading geometry (%s)',
+  assignment => {
+    const { renderer, arena, index, backend } = setup({
+      style_persistent: assignment === 'persistent',
+    });
+    index.apply({
+      type: 'snapshot',
+      rows: keys([{ id: BigInt(7) }, { id: BigInt(17) }, { id: BigInt(27) }]),
+    });
+    arena.apply({
+      type: 'snapshot',
+      rows: marks([
+        { id: BigInt(1), group: BigInt(7) },
+        { id: BigInt(2), group: BigInt(17) },
+        { id: BigInt(3), group: BigInt(27) },
+      ]),
+    });
+    renderer.sync();
+    renderer.draw(800, 400, 1, theme);
+    expect([...renderer.assignments.slots.values()]).toEqual([0, 1, 2]);
+    renderer.hidden.add('0/0/7');
+    renderer.draw(800, 400, 1, theme);
+    expect(renderer.assignments.slots.get(BigInt(17))).toBe(1);
+    expect(renderer.assignments.slots.get(BigInt(27))).toBe(2);
+    expect(backend.sync).toHaveBeenCalledTimes(1);
+    arena.apply(delta(marks([]), marks([]), [0]));
+    renderer.sync();
+    renderer.draw(800, 400, 1, theme);
+    expect(renderer.assignments.slots.has(BigInt(7))).toBe(false);
+    expect(renderer.assignments.slots.get(BigInt(17))).toBe(
+      assignment === 'persistent' ? 1 : 0
+    );
+  }
+);
 
 it('uploads initial groups once and never rebuilds geometry for value-only ticks or navigation', () => {
   const { renderer, arena, backend } = setup();

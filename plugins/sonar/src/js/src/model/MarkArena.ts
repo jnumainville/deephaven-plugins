@@ -76,6 +76,8 @@ function copyColumn<T extends number | bigint>(
 
 /** Store stable reusable row slots and column-major payloads without DOM or GPU state. */
 export class MarkArena {
+  revision = 0;
+
   readonly columns = new Map<string, NumericColumn>();
 
   active = new Uint8Array(0);
@@ -230,6 +232,7 @@ export class MarkArena {
     for (const { batch, identities } of prepared) {
       this.upsertBatch(batch, identities);
     }
+    this.revision += 1;
   }
 
   /** Drain exact changed ranges; unchanged snapshot rows produce no channel writes. */

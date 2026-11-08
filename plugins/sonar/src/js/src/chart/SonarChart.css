@@ -70,3 +70,93 @@
   flex: 1;
   min-height: 30px;
 }
+
+.sonar-legend,
+.sonar-tooltip {
+  position: absolute;
+  z-index: 2;
+  color: var(--sn-foreground, var(--dh-color-chart-title, #20242b));
+  background: var(--dh-color-content-bg, #fff);
+  font: var(--sn-font, 12px sans-serif);
+  border: 1px solid var(--dh-color-divider, #888);
+  border-radius: 3px;
+}
+
+.sonar-legend {
+  width: max-content; max-width: 45%; top: 12px; right: 4px;
+  background: var(--sn-legend-background, transparent);
+  border: 1px solid var(--sn-legend-border, transparent);
+  border-radius: 6px;
+  font: var(--sn-legend-font, var(--sn-font, 12px sans-serif));
+}
+.sonar-legend-left { right: auto; left: 4px; }
+.sonar-legend-top { top: 4px; left: 12px; right: 12px; }
+.sonar-legend-bottom { top: auto; bottom: 4px; left: 12px; right: 12px; }
+.sonar-legend-inside,
+.sonar-legend-per_pane {
+  right: 16px;
+  background: var(--sn-legend-background, var(--dh-color-content-bg, #fff));
+}
+.sonar-legend-list { min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.sonar-legend input {
+  box-sizing: border-box; width: calc(100% - 12px); margin: 6px;
+  padding: 6px 8px; color: inherit; background: transparent;
+  border: 1px solid var(--dh-color-divider, #ddd); border-radius: 4px;
+  font: inherit;
+}
+.sonar-legend-items { display: grid; column-gap: 12px; }
+.sonar-legend button {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  column-gap: 12px;
+  height: var(--sn-legend-row-height, 40px);
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 4px;
+  text-align: left;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  font: inherit;
+  box-sizing: border-box;
+}
+.sonar-legend button[aria-pressed="false"] { opacity: 0.4; }
+.sonar-legend button:hover { background: var(--sn-legend-hover-background, color-mix(in srgb, currentColor 6%, transparent)); }
+.sonar-legend button:focus-visible,
+.sonar-legend input:focus-visible { outline: 2px solid var(--dh-color-accent-bg, #4c8bf5); outline-offset: -2px; }
+.sonar-legend-swatch { width: 16px; height: 4px; border-radius: 2px; flex-shrink: 0; }
+.sonar-legend-label { min-width: 0; max-width: var(--sn-legend-label-width, 160px); overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.sonar-legend-stat { display: grid; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.sonar-legend-stat-name { font-size: 0.8em; line-height: 1; text-transform: capitalize; color: var(--sn-legend-muted, color-mix(in srgb, currentColor 60%, transparent)); }
+.sonar-legend-stat-value { line-height: 1.2; }
+.sonar-tooltip { padding: 8px; box-sizing: border-box; max-width: 220px; max-height: 240px; overflow: auto; white-space: pre-wrap; pointer-events: auto; overscroll-behavior: contain; }
+.sonar-tooltip > div + div { margin-top: 6px; }
+.sonar-crosshair,
+.sonar-last-values { position: absolute; inset: 0; pointer-events: none; font: var(--sn-font, 12px sans-serif); }
+.sonar-crosshair line { stroke: var(--sn-foreground, #888); stroke-dasharray: 3 3; }
+.sonar-crosshair text { fill: var(--sn-foreground, #888); }
+
+.sonar-crosshair,
+.sonar-last-values { z-index: 1; }
+.sonar-legend { display: flex; flex-direction: column; max-height: calc(100% - 24px); overflow: hidden; }
+.sonar-legend-left,
+.sonar-legend-right { bottom: 12px; }
+.sonar-legend input { flex-shrink: 0; }
+.sonar-legend-top,
+.sonar-legend-bottom { width: auto; max-width: none; }
+.sonar-legend-top .sonar-legend-list,
+.sonar-legend-bottom .sonar-legend-list { max-height: none; overflow-x: auto; }
+.sonar-legend-top .sonar-legend-items,
+.sonar-legend-bottom .sonar-legend-items { display: flex; width: max-content; }
+.sonar-legend-top button,
+.sonar-legend-bottom button { display: flex; gap: 12px; width: auto; flex-shrink: 0; padding: 4px 12px; }
+.sonar-legend[data-virtual="true"].sonar-legend-top button,
+.sonar-legend[data-virtual="true"].sonar-legend-bottom button {
+  width: var(--sn-legend-item-width, 280px);
+  overflow: hidden;
+}
+.sonar-colorbars { right: calc(4px + var(--sn-legend-dock-width, 0px)); }

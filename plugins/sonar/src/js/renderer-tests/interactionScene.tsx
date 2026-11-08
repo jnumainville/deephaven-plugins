@@ -1,0 +1,180 @@
+import { createRoot } from 'react-dom/client';
+import { SceneModel, type SceneOptions } from './entry';
+import { ChartController } from '../src/chart/ChartController';
+import type { ChartChrome } from '../src/chart/Axes';
+import type { InteractionChrome } from '../src/chart/ChartInteractions';
+import { hitValues } from '../src/chart/HitValues';
+import Legend from '../src/chart/Legend';
+import HoverOverlay from '../src/chart/HoverOverlay';
+import { EventRequests } from '../src/model/EventRequests';
+import styles from '../src/chart/SonarChart.css?inline';
+
+/** Drive real controller hover/legend UI with production-shaped ticking keys and marks. */
+export function interactionScene(options: SceneOptions): {
+  controller: ChartController;
+  model: SceneModel & { events: EventRequests };
+  state: {
+    chrome?: ChartChrome;
+    interaction?: InteractionChrome;
+    errors: string[];
+  };
+  messages: unknown[];
+  accept: (value: boolean) => void;
+  point: (slot: number) => readonly [number, number];
+  close: () => void;
+} {
+  const host = document.getElementById('chart');
+  if (!(host instanceof HTMLDivElement)) throw new Error('Missing chart');
+  host.className = 'sonar-chart';
+  const stylesheet = document.createElement('style');
+  stylesheet.textContent = styles;
+  document.head.append(stylesheet);
+  const canvas = document.createElement('canvas');
+  host.append(canvas);
+  const overlay = document.createElement('div');
+  host.append(overlay);
+  const root = createRoot(overlay);
+  const messages: unknown[] = [];
+  let accepted = true;
+  const events = new EventRequests({
+    exportedObjects: [],
+    getDataAsString: () => '',
+    addEventListener: () => () => undefined,
+    close: () => undefined,
+    sendMessage: data => {
+      const message = JSON.parse(String(data));
+      messages.push(message);
+      if (message.request !== 0) {
+        queueMicrotask(() =>
+          events.receive({
+            type: 'EVENT_RESULT',
+            request: message.request,
+            accepted,
+          })
+        );
+      }
+    },
+  });
+  const model = Object.assign(
+    new SceneModel({
+      ...options,
+      chart: { legend: 'right', ...options.chart },
+    }),
+    { events }
+  );
+  const state: {
+    chrome?: ChartChrome;
+    interaction?: InteractionChrome;
+    errors: string[];
+  } = { errors: [] };
+  const render = (): void => {
+    const { chrome } = state;
+    const { interaction } = state;
+    if (chrome === undefined || interaction === undefined) return;
+    root.render(
+      <>
+        {model.spec.options.legend !== false && (
+          <Legend
+            items={interaction.items}
+            position={
+              typeof model.spec.options.legend === 'string'
+                ? model.spec.options.legend
+                : 'right'
+            }
+            className="custom-legend"
+            activate={(id, isolate) => {
+              controller.interactions.legend(id, isolate);
+            }}
+            highlight={id => controller.interactions.highlight(id)}
+          />
+        )}
+        <HoverOverlay
+          chrome={chrome}
+          state={interaction}
+          crosshair
+          tooltip
+          className="custom-tooltip"
+          template={
+            typeof model.spec.options.hover_template === 'string'
+              ? model.spec.options.hover_template
+              : undefined
+          }
+          format={(_axis, value) => value.toString()}
+        />
+      </>
+    );
+  };
+  const controller = new ChartController(
+    host,
+    canvas,
+    model,
+    (_axis, value) => value.toString(),
+    chrome => {
+      state.chrome = chrome;
+      host.dataset.ready = 'true';
+      render();
+    },
+    error => {
+      state.errors.push(error.message);
+      host.dataset.error = error.message;
+    },
+    error => {
+      if (error === undefined) delete host.dataset.error;
+      else host.dataset.error = error.message;
+    },
+    interaction => {
+      state.interaction = interaction;
+      render();
+    }
+  );
+  return {
+    controller,
+    model,
+    state,
+    messages,
+    accept: (value: boolean) => {
+      accepted = value;
+    },
+    point: (slot: number): readonly [number, number] => {
+      const { chrome } = state;
+      if (chrome === undefined) throw new Error('Chart not ready');
+      const axes = new Map(
+        chrome.axes.map(axis => [
+          axis.id,
+          {
+            definition: {
+              type: axis.scale.type,
+              side: axis.side,
+              options: axis.options,
+            },
+            dimension: axis.dimension,
+            channel: model.spec.layers[0].channels[axis.dimension],
+            layers: [],
+            positions: new Map<bigint, number>(),
+            labels: axis.categories,
+            automatic: axis.scale,
+          },
+        ])
+      );
+      const hit = hitValues(
+        slot,
+        model.spec.layers[0],
+        model.arena,
+        model.keys,
+        axes,
+        chrome.axes,
+        (_axis, value) => value.toString()
+      );
+      if (hit === undefined) throw new Error('Missing hit');
+      return [
+        chrome.viewport.x + hit.x * chrome.viewport.width,
+        chrome.viewport.y + (1 - hit.y) * chrome.viewport.height,
+      ];
+    },
+    close: () => {
+      controller.close();
+      events.close();
+      root.unmount();
+    },
+  };
+}

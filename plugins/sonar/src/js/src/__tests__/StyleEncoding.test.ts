@@ -127,7 +127,7 @@ it('keys-only group recoloring overrides rows without coordinate or style repack
   expect(integers[75] & 1).toBe(1);
 });
 
-it('uses deterministic cross-layer palette colors independent of dictionary encounter order', () => {
+it('uses assigned consecutive palette slots rather than hash modulo for group uniforms', () => {
   const id = BigInt('-3918773123135741');
   const first = new KeyIndex();
   const second = new KeyIndex();
@@ -161,8 +161,8 @@ it('uses deterministic cross-layer palette colors independent of dictionary enco
     );
     return new Float32Array(data).slice(20, 24);
   });
-  expect([...buffers[0]]).toEqual([...buffers[1]]);
   expect([...buffers[0]]).toEqual([1, 0, 0, 1]);
+  expect([...buffers[1]]).toEqual([0, 0, 1, 1]);
 });
 
 it('keeps literal group styles out of row storage and rejects invalid mapped outputs', () => {

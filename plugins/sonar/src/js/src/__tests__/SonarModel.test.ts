@@ -241,7 +241,10 @@ it('surfaces stream closure and unsupported live messages without leaking refere
   const { model, events, markSource } = setup();
   await model.start();
   const extra = { close: jest.fn() };
-  events.emit('message', { exportedObjects: [extra] });
+  events.emit('message', {
+    exportedObjects: [extra],
+    getDataAsString: () => '{"type":"PATCH"}',
+  });
   expect(extra.close).toHaveBeenCalledTimes(1);
   expect(model.getState().error?.message).toContain('UNSUPPORTED_MESSAGE');
   expect(markSource.closed).toBe(true);

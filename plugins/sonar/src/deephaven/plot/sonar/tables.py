@@ -20,6 +20,8 @@ from .mark_transforms import prepare_table
 from .styling import group_styles, has_group_styles, style_column
 from .group_style_options import key_channels
 from .style_channels import STYLE_CHANNELS
+from .interactions import group_stats, requested_stats
+from .errors import Json
 
 MARK_BASE = {
     "Layer": "int",
@@ -65,6 +67,12 @@ def required_schemas(spec: Spec) -> tuple[dict[str, str], dict[str, str]]:
     """Compute the merged marks and keys schemas across all layers."""
     marks, keys = dict(MARK_BASE), dict(KEY_BASE)
     for layer in spec.layers:
+        keys.update(
+            {
+                f"Stat_{name}": "java.lang.String"
+                for name in requested_stats(layer, spec.options)
+            }
+        )
         if layer.options.get("style_keys"):
             keys.update(
                 {
@@ -102,6 +110,7 @@ def _keys(
     kind: int,
     ranked: bool = False,
     styles: tuple[str, ...] = (),
+    stats: tuple[str, ...] = (),
 ) -> Table:
     """Build a ticking group or category dictionary with stable encoded keys."""
     distinct = (
@@ -143,12 +152,13 @@ def _keys(
                 "Order",
                 *values,
                 *[style_column(name) for name in styles],
+                *[f"Stat_{name}" for name in stats],
             ]
         ),
     )
 
 
-def _prepare(layer: Layer, source: Source) -> Prepared:
+def _prepare(layer: Layer, source: Source, options: Mapping[str, Json]) -> Prepared:
     """Project one source into collision-safe mark slots and dictionaries."""
     prefix = "__sn_"
     while any(name.startswith(prefix) for name in source.table.definition):
@@ -181,8 +191,31 @@ def _prepare(layer: Layer, source: Source) -> Prepared:
                 *[style_column(name) for name in key_channels(layer)],
             ]
         )
+    stats = requested_stats(layer, options)
+    if stats:
+        names = [name for name, _ in by]
+        statistics = group_stats(
+            table, names, channel_names.get("y", channel_names.get("high")), stats
+        )
+        groups = (
+            groups
+            if styled
+            else (table.select_distinct(names) if names else table.head(1).view([]))
+        )
+        groups = groups.natural_join(
+            statistics, on=names, joins=[f"Stat_{name}" for name in stats]
+        )
     keys = [
-        _keys(groups, by, layer.id, "", 0, ranked=styled, styles=key_channels(layer))
+        _keys(
+            groups,
+            by,
+            layer.id,
+            "",
+            0,
+            ranked=styled or bool(stats),
+            styles=key_channels(layer),
+            stats=stats,
+        )
     ]
     table = table.update_view(f"{prefix}group={f.hash64(f.tuple_key(by))}")
     categories = []
@@ -247,7 +280,9 @@ def _collision_guard(keys: Table) -> Table:
 def build_tables(spec: Spec, sources: Mapping[int, Source]) -> dict[str, Table]:
     """Build the merged transport boundary; all ticking work stays in the engine."""
     with auto_locking_ctx(*(source.table for source in sources.values())):
-        prepared = [_prepare(layer, sources[layer.id]) for layer in spec.layers]
+        prepared = [
+            _prepare(layer, sources[layer.id], spec.options) for layer in spec.layers
+        ]
         marks_schema, keys_schema = required_schemas(spec)
         keys = merge([_align(key, keys_schema) for p in prepared for key in p.keys])
         guard = _collision_guard(keys)

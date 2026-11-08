@@ -1,5 +1,5 @@
 import type { Coordinates, DrawGroup, SonarTheme } from './Backend';
-import { paletteIndex, styleColor, styleNumber } from './StyleScales';
+import { styleColor, styleNumber } from './StyleScales';
 import type { GpuStyles } from './GpuStyles';
 
 const SYMBOLS = ['circle', 'square', 'diamond', 'triangle', 'cross', 'x'];
@@ -18,7 +18,8 @@ export function writeStyleUniforms(
   coordinates: Coordinates,
   theme: SonarTheme,
   pixelRatio: number,
-  resource?: GpuStyles
+  resource?: GpuStyles,
+  colorSlot = group.palette
 ): void {
   const { style } = coordinates;
   const id = group.group ?? BigInt(group.palette + 1);
@@ -34,7 +35,7 @@ export function writeStyleUniforms(
       : theme.palette[
           style?.automatic('color') === false
             ? 0
-            : paletteIndex(id, theme.palette.length)
+            : colorSlot % theme.palette.length
         ];
   const financial = ['ohlc', 'candlestick'].includes(group.mark ?? '');
   floats.set(

@@ -19,6 +19,7 @@ from .tables import _align, build_tables, required_schemas, table_schema
 from .styling import normalize_styles
 from .style_channels import STYLE_CHANNELS
 from .group_style_options import group_metadata, normalize_group_options
+from .interactions import Handlers, validate_options
 
 Selector = int | str | Callable[[Layer], bool] | None
 
@@ -49,10 +50,19 @@ class Figure:
     ``close`` releases only this value's exports, not shared sources or other figures.
     """
 
-    def __init__(self, spec: Spec, bindings: Mapping[int, Binding]) -> None:
+    def __init__(
+        self,
+        spec: Spec,
+        bindings: Mapping[int, Binding],
+        handlers: Mapping[int, Handlers] | None = None,
+    ) -> None:
         """Validate and detach the spec while retaining shared source bindings."""
         self._spec = from_dict(to_dict(spec))
         self._bindings = dict(bindings)
+        validate_options(self._spec.options)
+        for layer in self._spec.layers:
+            validate_options(layer.options)
+        self._handlers = dict(handlers or {})
         self._resources = Resources()
         self._tables: dict[str, Table] | None = None
         self._closed = False
@@ -67,6 +77,9 @@ class Figure:
     def spec(self, value: dict[str, Json]) -> None:
         """Replace the spec after validating it against available source bindings."""
         replacement = from_dict(value)
+        validate_options(replacement.options)
+        for layer in replacement.layers:
+            validate_options(layer.options)
         if not {l.id for l in replacement.layers}.issubset(self._bindings):
             raise SonarError(
                 "INVALID_SPEC", "Replacement spec references unavailable layers"
@@ -127,6 +140,7 @@ class Figure:
                 self._resources.close()
                 self._tables = None
                 self._bindings.clear()
+                self._handlers.clear()
                 self._closed = True
 
     def __enter__(self) -> Figure:
@@ -178,7 +192,9 @@ class Figure:
                 if isinstance(value, (Axis, Table)):
                     raise SonarError("INVALID_OPTION", f"{key} does not accept an Axis")
                 properties[key] = value
-        return Figure(replace(result._spec, options=properties), result._bindings)
+        return Figure(
+            replace(result._spec, options=properties), result._bindings, self._handlers
+        )
 
     def _declare_axes(self, values: Mapping[str, Option]) -> Figure:
         """Declare or replace named axes in every pane without mutating this figure."""
@@ -188,7 +204,9 @@ class Figure:
             for name, definition in values.items():
                 _, axes[name] = resolve_axis(definition, name)
             panes.append(replace(pane, axes=axes))
-        return Figure(replace(self._spec, panes=tuple(panes)), self._bindings)
+        return Figure(
+            replace(self._spec, panes=tuple(panes)), self._bindings, self._handlers
+        )
 
     def _update_direction(self, direction: str, value: Option) -> Figure:
         """Apply an x/y shorthand patch to all referenced axes in that direction."""
@@ -230,7 +248,9 @@ class Figure:
                     definition.update(patch)
                     _, axes[name] = resolve_axis(definition, name)
             panes.append(replace(pane, axes=axes))
-        return Figure(replace(self._spec, panes=tuple(panes)), self._bindings)
+        return Figure(
+            replace(self._spec, panes=tuple(panes)), self._bindings, self._handlers
+        )
 
     def update_panes(self, selector: str | int | None = None, **patch: Json) -> Figure:
         """Update pane metadata by id/index, or every pane."""
@@ -244,7 +264,9 @@ class Figure:
                     raise SonarError("INVALID_OPTION", "coords must be a string")
                 pane = replace(pane, coords=coords, options=options)
             panes.append(pane)
-        return Figure(replace(self._spec, panes=tuple(panes)), self._bindings)
+        return Figure(
+            replace(self._spec, panes=tuple(panes)), self._bindings, self._handlers
+        )
 
     def update_layers(
         self, selector: Selector = None, *, kind: str | None = None, **patch: Option
@@ -257,7 +279,9 @@ class Figure:
             if _matches(layer, i, selector) and (kind is None or layer.mark == kind):
                 layer, bindings[layer.id] = self._patch_layer(layer, patch)
             layers.append(layer)
-        return Figure(replace(self._spec, layers=tuple(layers)), bindings)
+        return Figure(
+            replace(self._spec, layers=tuple(layers)), bindings, self._handlers
+        )
 
     def update_groups(self, where: str, **style: Json) -> Figure:
         """Append an engine-evaluated group rule; later rules override earlier rules."""
@@ -283,7 +307,9 @@ class Figure:
             assert isinstance(binding, Source)
             options.update(group_metadata(binding, options))
             layers.append(replace(layer, options=options))
-        return Figure(replace(self._spec, layers=tuple(layers)), self._bindings)
+        return Figure(
+            replace(self._spec, layers=tuple(layers)), self._bindings, self._handlers
+        )
 
     def _patch_layer(
         self, layer: Layer, patch: Mapping[str, Option]

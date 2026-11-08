@@ -39,7 +39,20 @@ export function pipelineFor(
     }
     return device.createRenderPipelineAsync({
       label: 'Sonar Cartesian marks',
-      layout: 'auto',
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: [
+          device.createBindGroupLayout({
+            entries: Array.from({ length: 9 }, (_, binding) => ({
+              binding,
+              visibility:
+                binding === 3 || binding === 8
+                  ? GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
+                  : GPUShaderStage.VERTEX,
+              buffer: { type: binding === 3 ? 'uniform' : 'read-only-storage' },
+            })),
+          }),
+        ],
+      }),
       vertex: { module, entryPoint: 'vertex' },
       fragment: {
         module,

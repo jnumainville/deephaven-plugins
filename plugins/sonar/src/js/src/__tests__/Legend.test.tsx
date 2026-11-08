@@ -1,0 +1,134 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import Legend from '../chart/Legend';
+
+beforeAll(() => {
+  jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    () =>
+      ({
+        font: '12px sans-serif',
+        measureText: (text: string) => ({ width: text.length * 8 }),
+      }) as CanvasRenderingContext2D
+  );
+  Object.defineProperty(globalThis, 'ResizeObserver', {
+    configurable: true,
+    value: class {
+      observe = jest.fn();
+
+      disconnect = jest.fn();
+    },
+  });
+});
+afterAll(() => {
+  jest.restoreAllMocks();
+  Reflect.deleteProperty(globalThis, 'ResizeObserver');
+});
+
+it('virtualizes 500 groups, searches and separates toggle/isolate/keyboard activation', () => {
+  const activate = jest.fn();
+  const items = Array.from({ length: 500 }, (_, i) => ({
+    id: `0/0/${i}`,
+    layer: 0,
+    group: { Sym: `Group ${i}` },
+    label:
+      i === 499
+        ? 'Group 499 with a name longer than the visible window'
+        : `Group ${i}`,
+    color: 'red',
+    hidden: false,
+    stats: { last: '3' },
+  }));
+  const { unmount } = render(
+    <Legend
+      items={items}
+      position="right"
+      activate={activate}
+      highlight={jest.fn()}
+    />
+  );
+  const { width } = screen.getByTestId('sonar-legend').style;
+  expect(width).not.toBe('');
+  expect(screen.getAllByTestId('sonar-legend-item').length).toBeLessThanOrEqual(
+    12
+  );
+  fireEvent.change(screen.getByLabelText('Search legend'), {
+    target: { value: 'Group 499' },
+  });
+  const button = screen.getByTestId('sonar-legend-item');
+  expect(screen.getByTestId('sonar-legend').style.width).toBe(width);
+  fireEvent.click(button, { detail: 0 });
+  expect(activate).toHaveBeenLastCalledWith('0/0/499', false);
+  fireEvent.doubleClick(button);
+  expect(activate).toHaveBeenLastCalledWith('0/0/499', true);
+  unmount();
+});
+
+it('does not lose quick clicks on different traces', () => {
+  jest.useFakeTimers();
+  const activate = jest.fn();
+  const items = ['A', 'B'].map(label => ({
+    id: label,
+    layer: 0,
+    label,
+    group: {},
+    color: 'red',
+    hidden: false,
+    stats: {},
+  }));
+  const { unmount } = render(
+    <Legend
+      items={items}
+      position="right"
+      activate={activate}
+      highlight={jest.fn()}
+    />
+  );
+  const buttons = screen.getAllByTestId('sonar-legend-item');
+  fireEvent.click(buttons[0], { detail: 1 });
+  fireEvent.click(buttons[1], { detail: 1 });
+  jest.advanceTimersByTime(220);
+  expect(activate.mock.calls).toEqual([
+    ['A', false],
+    ['B', false],
+  ]);
+  unmount();
+  jest.useRealTimers();
+});
+
+it('allows explicit search opt-in/out and clears filters when disabled', () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    id: `${i}`,
+    layer: 0,
+    label: `Group ${i}`,
+    group: {},
+    color: 'red',
+    hidden: false,
+    stats: {},
+  }));
+  const props = {
+    position: 'right',
+    activate: jest.fn(),
+    highlight: jest.fn(),
+  };
+  const legend = (count: number, searchEnabled?: boolean): JSX.Element => (
+    <Legend
+      position={props.position}
+      activate={props.activate}
+      highlight={props.highlight}
+      items={items.slice(0, count)}
+      searchEnabled={searchEnabled}
+    />
+  );
+  const { rerender } = render(legend(2));
+  expect(screen.queryByLabelText('Search legend')).toBeNull();
+  rerender(legend(2, true));
+  fireEvent.change(screen.getByLabelText('Search legend'), {
+    target: { value: 'Group 1' },
+  });
+  expect(screen.getAllByTestId('sonar-legend-item')).toHaveLength(1);
+  rerender(legend(12, false));
+  expect(screen.queryByLabelText('Search legend')).toBeNull();
+  expect(screen.getAllByTestId('sonar-legend-item')).toHaveLength(12);
+  rerender(legend(12, true));
+  expect(screen.getByLabelText('Search legend')).toHaveValue('');
+  expect(screen.getAllByTestId('sonar-legend-item')).toHaveLength(12);
+});

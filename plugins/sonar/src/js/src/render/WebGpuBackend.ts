@@ -8,26 +8,14 @@ import type {
   SonarTheme,
 } from './Backend';
 import { GpuColumns } from './GpuColumns';
-import {
-  markKind,
-  pipelineFor,
-  primitiveCount,
-  writeAxis,
-} from './MarkProgram';
+import { pipelineFor } from './MarkProgram';
 import { GroupGeometry } from './GroupGeometry';
 import { FrameTimer } from './FrameTimer';
 import type { PerformanceMonitor } from '../model/PerformanceMonitor';
 import { GpuStyles } from './GpuStyles';
-import { writeStyleUniforms } from './StyleUniforms';
-
-interface GroupResources {
-  description: DrawGroup;
-  readonly geometry: GroupGeometry;
-  readonly uniform: GPUBuffer;
-  readonly data: ArrayBuffer;
-  binding?: GPUBindGroup;
-  styleBuffer?: GPUBuffer;
-}
+import { groupUniforms } from './GroupUniforms';
+import type { GroupResources } from './GroupResources';
+import { GpuPick, type PickDraw } from './GpuPick';
 
 /** Persistent GPU buffers and vertex-pulled geometry; no DOM, CSS, or frame scheduler. */
 export class WebGpuBackend implements Backend {
@@ -47,6 +35,12 @@ export class WebGpuBackend implements Backend {
   private timer?: FrameTimer;
 
   private timedFrame = false;
+
+  private picker?: GpuPick;
+
+  private frames: readonly LayerFrame[] = [];
+
+  private size = [0, 0];
 
   /** Initialize figure-owned buffers after obtaining the page's shared pipeline. */
   private constructor(
@@ -182,6 +176,8 @@ export class WebGpuBackend implements Backend {
       throw new Error('RENDERER_CLOSED: GPU resources released');
     }
     if (width <= 0 || height <= 0) return;
+    this.size = [width, height];
+    this.frames = layers;
     const encoder = this.device.createCommandEncoder({ label: 'Sonar frame' });
     this.timedFrame = this.timer !== undefined;
     const pass = encoder.beginRenderPass({
@@ -208,7 +204,7 @@ export class WebGpuBackend implements Backend {
       groupsByLayer.set(group.description.layer, peers);
     }
     for (const layer of layers) {
-      const { x, y, viewport } = layer;
+      const { viewport } = layer;
       if (viewport.width <= 0 || viewport.height <= 0) continue;
       pass.setViewport(
         viewport.x,
@@ -225,7 +221,9 @@ export class WebGpuBackend implements Backend {
         Math.min(height - Math.floor(viewport.y), Math.ceil(viewport.height))
       );
       const bindings = getOrThrow(this.bindings, layer.layer);
-      const peers = groupsByLayer.get(layer.layer) ?? [];
+      const peers = (groupsByLayer.get(layer.layer) ?? []).filter(
+        group => layer.hidden?.has(group.description.id) !== true
+      );
       let styleBuffer = bindings.y;
       const { style } = bindings.coordinates;
       const customSymbols =
@@ -271,76 +269,19 @@ export class WebGpuBackend implements Backend {
           });
           group.styleBuffer = styleBuffer;
         }
-        const { data } = group;
-        const floats = new Float32Array(data);
-        const integers = new Uint32Array(data);
-        writeAxis(floats, integers, 0, x);
-        writeAxis(floats, integers, 8, y);
-        floats.set(
-          [
-            viewport.width,
-            viewport.height,
-            theme.lineWidth * pixelRatio,
-            theme.pointRadius * pixelRatio,
-          ],
-          16
-        );
-        writeStyleUniforms(
-          floats,
-          integers,
-          group.description,
+        const primitives = groupUniforms(
+          group,
           bindings.coordinates,
+          layer,
           theme,
           pixelRatio,
-          resource
+          resource,
+          peers.length,
+          groupIndex
         );
-        integers[24] = bindings.coordinates.x.type === 'i64' ? 1 : 0;
-        integers[25] = bindings.coordinates.y.type === 'i64' ? 1 : 0;
-        integers[26] = markKind(
-          group.description.mark,
-          group.description.point
-        );
-        integers[27] = ['linear', 'hv', 'vh', 'hvh', 'spline'].indexOf(
-          group.description.shape ?? 'linear'
-        );
-        const grouped =
-          group.description.mark === 'bar' &&
-          group.description.mode === 'group';
-        floats.set(
-          [
-            bindings.coordinates.cellWidth ?? 1,
-            bindings.coordinates.cellHeight ?? 1,
-            grouped ? peers.length : 1,
-            grouped ? groupIndex : 0,
-          ],
-          28
-        );
-        const { extra } = bindings.coordinates;
-        integers.set(
-          [
-            extra?.x2?.type === 'i64' ? 1 : 0,
-            (extra?.y2 ?? extra?.low)?.type === 'i64' ? 1 : 0,
-            extra?.x2 === undefined ? 0 : 1,
-            extra?.y2 === undefined && extra?.low === undefined ? 0 : 1,
-          ],
-          32
-        );
-        integers[36] = bindings.coordinates.horizontal === true ? 1 : 0;
-        integers[37] = primitiveCount(
-          group.description.mark,
-          group.description.shape
-        );
-        integers[44] = extra?.color?.type === 'i64' ? 1 : 0;
-        integers[45] = group.description.mark === 'heatmap' ? 1 : 0;
-        integers[46] = extra?.open?.type === 'i64' ? 1 : 0;
-        integers[47] = extra?.close?.type === 'i64' ? 1 : 0;
-        integers.set(
-          [group.geometry.capacity, group.geometry.start, group.geometry.count],
-          48
-        );
-        this.device.queue.writeBuffer(group.uniform, 0, data);
+        this.device.queue.writeBuffer(group.uniform, 0, group.data);
         pass.setBindGroup(0, group.binding);
-        group.geometry.draw(pass, integers[37]);
+        group.geometry.draw(pass, primitives);
       }
     }
     pass.end();
@@ -362,6 +303,8 @@ export class WebGpuBackend implements Backend {
     this.styles.forEach(style => style.dispose());
     this.styles.clear();
     this.timer?.dispose();
+    this.picker?.dispose();
+    this.frames = [];
     this.context.unconfigure();
   }
 
@@ -382,13 +325,46 @@ export class WebGpuBackend implements Backend {
     }
   }
 
+  /** Allocate no picking resources until an enabled interaction asks for a hit. */
+  pick(x: number, y: number): Promise<number | undefined> {
+    if (this.disposed) return Promise.reject(new Error('RENDERER_CLOSED'));
+    this.picker ??= new GpuPick(
+      this.device,
+      this.pipeline.getBindGroupLayout(0)
+    );
+    return this.picker.read(x, y, this.size[0], this.size[1], () =>
+      this.pickDraws()
+    );
+  }
+
   /** Report live buffer ownership; swapchain/driver allocations are not observable. */
+  private pickDraws(): readonly PickDraw[] {
+    const draws: PickDraw[] = [];
+    for (const frame of this.frames) {
+      for (const group of this.groups.values()) {
+        if (
+          group.description.layer === frame.layer &&
+          group.binding !== undefined &&
+          frame.hidden?.has(group.description.id) !== true
+        ) {
+          draws.push({
+            binding: group.binding,
+            geometry: group.geometry,
+            primitives: new Uint32Array(group.data)[37],
+            viewport: frame.viewport,
+          });
+        }
+      }
+    }
+    return draws;
+  }
+
   get bytes(): number {
     let { bytes } = this.columns;
     for (const group of this.groups.values()) {
       bytes += group.geometry.capacity * 8 + 304;
     }
     for (const style of this.styles.values()) bytes += style.bytes;
-    return bytes + (this.timer?.bytes ?? 0);
+    return bytes + (this.timer?.bytes ?? 0) + (this.picker?.bytes ?? 0);
   }
 }
