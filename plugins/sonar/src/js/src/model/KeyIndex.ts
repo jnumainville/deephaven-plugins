@@ -17,6 +17,7 @@ export interface KeyEntry {
   readonly label: string;
   readonly order: bigint;
   readonly by: readonly (string | null)[];
+  readonly styles: Readonly<Record<string, string | number>>;
 }
 
 /** Decode a dictionary row, rejecting invalid metadata rather than hiding it. */
@@ -51,7 +52,22 @@ function entry(batch: RowBatch, index: number): KeyEntry {
     }
     by.push(value);
   }
-  return { kind, layer, axis, id, key, label, order, by };
+  const styles: Record<string, string | number> = {};
+  for (const [name, values] of [...batch.columns].filter(([columnName]) =>
+    columnName.startsWith('Style_')
+  )) {
+    const value = values[index];
+    if (
+      value !== null &&
+      !(typeof value === 'number' && !Number.isFinite(value))
+    ) {
+      if (typeof value !== 'string' && typeof value !== 'number') {
+        throw new Error('INVALID_KEY_ROW: invalid group style');
+      }
+      styles[name.slice(6)] = value;
+    }
+  }
+  return { kind, layer, axis, id, key, label, order, by, styles };
 }
 
 /** Address one layer/axis descriptor independently of physical dictionary row keys. */
@@ -64,6 +80,8 @@ function identity(value: KeyEntry): string {
 /** Maintain constant-time descriptor lookups and stable, cross-layer palette slots. */
 export class KeyIndex {
   revision = 0;
+
+  categoryRevision = 0;
 
   private readonly rows = new Map<number, KeyEntry>();
 
@@ -140,6 +158,9 @@ export class KeyIndex {
     }
     const removed =
       update.type === 'snapshot' ? [...this.rows.keys()] : update.removed;
+    const categoriesChanged =
+      [...incoming.values()].some(value => value.kind === 1) ||
+      [...removed].some(key => this.rows.get(key)?.kind === 1);
     for (const key of removed) this.remove(key);
     if (update.type === 'delta' && update.shifted !== undefined) {
       for (const key of update.shifted.previous) {
@@ -184,6 +205,7 @@ export class KeyIndex {
     ) {
       this.revision += 1;
     }
+    if (categoriesChanged) this.categoryRevision += 1;
   }
 
   /** Remove one physical owner without dropping another copy of the same descriptor. */

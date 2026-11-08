@@ -1,4 +1,5 @@
 import type { Color, SonarTheme } from '../render/Backend';
+import { symbolMask } from './symbolMask';
 
 const DEFAULT_PALETTE = [
   '#636efa',
@@ -54,8 +55,19 @@ export function resolveTheme(element: HTMLElement): SonarTheme {
     if (!CSS.supports('color', value)) {
       throw new Error(`INVALID_THEME: invalid color ${value}`);
     }
+    let resolved = value;
+    if (/var\(|currentcolor/i.test(value)) {
+      const probe = document.createElement('span');
+      probe.style.color = value;
+      element.append(probe);
+      try {
+        resolved = getComputedStyle(probe).color;
+      } finally {
+        probe.remove();
+      }
+    }
     context.clearRect(0, 0, 1, 1);
-    context.fillStyle = value;
+    context.fillStyle = resolved;
     context.fillRect(0, 0, 1, 1);
     const { data } = context.getImageData(0, 0, 1, 1);
     return [data[0] / 255, data[1] / 255, data[2] / 255, data[3] / 255];
@@ -70,6 +82,8 @@ export function resolveTheme(element: HTMLElement): SonarTheme {
     return value;
   };
   return {
+    resolveColor: color,
+    resolveSymbol: symbolMask,
     background: color(
       property('--sn-background', '--dh-color-chart-plot-bg', '#ffffff')
     ),

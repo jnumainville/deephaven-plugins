@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, TypeAlias, cast, runtime_checkable
 import weakref
 
@@ -63,6 +63,8 @@ class Source:
     row_id: str
     resources: Resources
     original: object
+    style_maps: Mapping[str, Table] = field(default_factory=dict)
+    style_columns: Mapping[str, str] = field(default_factory=dict)
 
 
 def _static(source: SourceInput, columns: Sequence[str] | None) -> Table:

@@ -6,7 +6,7 @@ import { SonarRenderer, type ChartAxis } from '../render/SonarRenderer';
 import type { SonarTheme } from '../render/Backend';
 import type { Scalar } from '../render/values';
 import type { ChartChrome } from './Axes';
-import { axisTicks } from './ticks';
+import { axisTicks, colorbarChrome } from './ticks';
 import { observeTheme, resolveTheme } from './theme';
 import type { BenchmarkRequest } from '../model/PerformanceMonitor';
 import { FrameScheduler } from './FrameScheduler';
@@ -180,7 +180,7 @@ export class ChartController {
     }
   }
 
-  /** Coalesce data, resize, input, and theme invalidations into one browser frame. */
+  /** Coalesce invalidations into one browser frame. */
   private invalidate = (): void => {
     this.scheduler.invalidate();
   };
@@ -214,7 +214,6 @@ export class ChartController {
       const height = Math.max(1, Math.round(this.height * ratio));
       if (this.canvas.width !== width) this.canvas.width = width;
       if (this.canvas.height !== height) this.canvas.height = height;
-      // The DOM owns background/grid; only marks belong in this canvas.
       this.renderer.draw(this.width, this.height, ratio, {
         ...this.theme,
         background: [0, 0, 0, 0],
@@ -224,12 +223,14 @@ export class ChartController {
         ticks: axisTicks(axis, this.format),
       }));
       const viewport = this.renderer.viewport(this.width, this.height);
+      const colorbars = colorbarChrome(this.renderer, this.format);
       const signature = JSON.stringify({
         width,
         height,
         viewport,
         theme: this.theme,
         axes: axes.map(axis => [axis.id, axis.side, axis.offset, axis.ticks]),
+        colorbars,
       });
       if (signature !== this.chromeSignature) {
         this.chromeSignature = signature;
@@ -239,6 +240,7 @@ export class ChartController {
           axes,
           viewport,
           theme: this.theme,
+          colorbars,
         });
       }
       monitor.record('cpu_frame', performance.now() - started);

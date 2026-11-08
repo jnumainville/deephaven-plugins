@@ -17,6 +17,8 @@ from . import formulas as f
 from .sources import Source
 from .spec import Layer, Spec
 from .mark_transforms import prepare_table
+from .styling import group_styles, has_group_styles, style_column
+from .style_channels import STYLE_CHANNELS
 
 MARK_BASE = {
     "Layer": "int",
@@ -62,6 +64,15 @@ def required_schemas(spec: Spec) -> tuple[dict[str, str], dict[str, str]]:
     """Compute the merged marks and keys schemas across all layers."""
     marks, keys = dict(MARK_BASE), dict(KEY_BASE)
     for layer in spec.layers:
+        if layer.options.get("style_keys"):
+            keys.update(
+                {
+                    style_column(name): "double"
+                    if channel.numeric
+                    else "java.lang.String"
+                    for name, channel in STYLE_CHANNELS.items()
+                }
+            )
         for channel in layer.channels.values():
             if channel.type == "i64":
                 marks.update({channel.slot + "Hi": "int", channel.slot + "Lo": "int"})
@@ -88,6 +99,7 @@ def _keys(
     axis: str,
     kind: int,
     ranked: bool = False,
+    styles: bool = False,
 ) -> Table:
     """Build a ticking group or category dictionary with stable encoded keys."""
     distinct = (
@@ -128,6 +140,7 @@ def _keys(
                 f"Label={label}",
                 "Order",
                 *values,
+                *([style_column(name) for name in STYLE_CHANNELS] if styles else []),
             ]
         ),
     )
@@ -149,7 +162,24 @@ def _prepare(layer: Layer, source: Source) -> Prepared:
         for name, channel in layer.channels.items()
     ]
     table = prepare_table(source, layer).view(expressions)
-    keys = [_keys(table, by, layer.id, "", 0)]
+    styled = has_group_styles(source, layer)
+    groups = table
+    if styled:
+        distinct = (
+            source.table.select_distinct(list(source.by))
+            if source.by
+            else source.table.head(1).view([])
+        )
+        groups = group_styles(source, layer, distinct).view(
+            [
+                *[
+                    f"{alias}={f.column(name)}"
+                    for (alias, _), name in zip(by, source.by)
+                ],
+                *[style_column(name) for name in STYLE_CHANNELS],
+            ]
+        )
+    keys = [_keys(groups, by, layer.id, "", 0, ranked=styled, styles=styled)]
     table = table.update_view(f"{prefix}group={f.hash64(f.tuple_key(by))}")
     categories = []
     for name, channel in layer.channels.items():

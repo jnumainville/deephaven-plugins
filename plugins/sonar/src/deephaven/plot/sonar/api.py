@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from deephaven.table import Table
 
 from .charts import CHARTS
 from .errors import Json, SonarError
@@ -10,6 +11,8 @@ from .figure import Figure
 from .pipeline import Option, emit_spec, resolve_channels
 from .sources import SourceInput, coerce_source
 from .spec import Axis
+from .styling import normalize_styles
+from .style_channels import STYLE_CHANNELS
 
 
 def mark(
@@ -37,7 +40,19 @@ def mark(
     chart = CHARTS.get(kind)
     if chart is not None:
         properties["downsample"] = chart.downsample
+    style_options = {
+        name: value
+        for name, value in options.items()
+        if name in STYLE_CHANNELS
+        or any(name.startswith(c + "_") for c in STYLE_CHANNELS)
+    }
+    source, mapping, styles = normalize_styles(source, mapping, style_options)
+    if source.style_maps or source.style_columns:
+        styles["style_keys"] = True
+    properties.update(styles)
     for name, value in options.items():
+        if name in style_options:
+            continue
         if (
             isinstance(value, str)
             and value in source.table.definition
@@ -60,8 +75,17 @@ def mark(
         key: value
         for key, value in properties.items()
         if key
-        in ("title", "height", "width", "link", "legend", "interactive", "class_name")
-        and not isinstance(value, Axis)
+        in (
+            "title",
+            "height",
+            "width",
+            "link",
+            "legend",
+            "interactive",
+            "class_name",
+            "class_names",
+        )
+        and not isinstance(value, (Axis, Table))
     }
     return (
         figure.update(axes=axes, **figure_options) if figure_options or axes else figure

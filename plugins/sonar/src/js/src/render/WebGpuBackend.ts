@@ -17,7 +17,8 @@ import {
 import { GroupGeometry } from './GroupGeometry';
 import { FrameTimer } from './FrameTimer';
 import type { PerformanceMonitor } from '../model/PerformanceMonitor';
-import { BoundsIndex, type Extent } from './BoundsIndex';
+import { GpuStyles } from './GpuStyles';
+import { writeStyleUniforms } from './StyleUniforms';
 
 interface GroupResources {
   description: DrawGroup;
@@ -25,6 +26,7 @@ interface GroupResources {
   readonly uniform: GPUBuffer;
   readonly data: ArrayBuffer;
   binding?: GPUBindGroup;
+  styleBuffer?: GPUBuffer;
 }
 
 /** Persistent GPU buffers and vertex-pulled geometry; no DOM, CSS, or frame scheduler. */
@@ -38,10 +40,7 @@ export class WebGpuBackend implements Backend {
     { x: GPUBuffer; y: GPUBuffer; extra: GPUBuffer[]; coordinates: Coordinates }
   >();
 
-  private readonly colors = new Map<
-    number,
-    { bounds: BoundsIndex; extent?: Extent }
-  >();
+  private readonly styles = new Map<number, GpuStyles>();
 
   private disposed = false;
 
@@ -109,7 +108,7 @@ export class WebGpuBackend implements Backend {
       this.bindings.set(layer, {
         x: upload('x'),
         y: upload('y'),
-        extra: ['x2', 'y2', 'open', 'close', 'color'].map(name => {
+        extra: ['x2', 'y2', 'open', 'close'].map(name => {
           const channel =
             value.extra?.[name] ??
             (name === 'y2' ? value.extra?.low : undefined);
@@ -130,14 +129,6 @@ export class WebGpuBackend implements Backend {
         }),
         coordinates: value,
       });
-      const color = value.extra?.color;
-      if (color !== undefined && color.type !== 'cat') {
-        const state = this.colors.get(layer) ?? {
-          bounds: new BoundsIndex(arena, layer, color, false),
-        };
-        state.extent = state.bounds.update(changes);
-        this.colors.set(layer, state);
-      }
     }
     if (resized) {
       for (const group of this.groups.values()) {
@@ -167,10 +158,10 @@ export class WebGpuBackend implements Backend {
         geometry: new GroupGeometry(this.device, description.point),
         uniform: this.device.createBuffer({
           label: `Sonar transform ${description.id}`,
-          size: 224,
+          size: 304,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         }),
-        data: new ArrayBuffer(224),
+        data: new ArrayBuffer(304),
         binding: undefined,
       };
       if (group.geometry.update(description.slots)) group.binding = undefined;
@@ -235,8 +226,34 @@ export class WebGpuBackend implements Backend {
       );
       const bindings = getOrThrow(this.bindings, layer.layer);
       const peers = groupsByLayer.get(layer.layer) ?? [];
+      let styleBuffer = bindings.y;
+      const { style } = bindings.coordinates;
+      const customSymbols =
+        style !== undefined &&
+        peers.some(group =>
+          /^[Mm]/.test(
+            String(
+              style.group(
+                'symbol',
+                group.description.group ?? BigInt(0),
+                group.description.slots[0] ?? 0
+              )
+            )
+          )
+        );
+      let resource = this.styles.get(layer.layer);
+      if (style !== undefined && (style.hasRows || customSymbols)) {
+        resource ??= new GpuStyles(this.device);
+        this.styles.set(layer.layer, resource);
+        styleBuffer = resource.sync(
+          style,
+          theme,
+          peers.map(group => group.description)
+        );
+      }
       for (const [groupIndex, group] of peers.entries()) {
-        if (group.binding === undefined) {
+        // Optional style storage can grow independently of coordinate buffers.
+        if (group.binding === undefined || group.styleBuffer !== styleBuffer) {
           assertNotNull(group.geometry.buffer, 'GEOMETRY_NOT_ALLOCATED');
           group.binding = this.device.createBindGroup({
             layout: this.pipeline.getBindGroupLayout(0),
@@ -249,8 +266,10 @@ export class WebGpuBackend implements Backend {
                 binding: i + 4,
                 resource: { buffer },
               })),
+              { binding: 8, resource: { buffer: styleBuffer } },
             ],
           });
+          group.styleBuffer = styleBuffer;
         }
         const { data } = group;
         const floats = new Float32Array(data);
@@ -266,19 +285,14 @@ export class WebGpuBackend implements Backend {
           ],
           16
         );
-        floats.set(
-          ['ohlc', 'candlestick'].includes(group.description.mark ?? '')
-            ? theme.positive ??
-                theme.palette[group.description.palette % theme.palette.length]
-            : theme.palette[group.description.palette % theme.palette.length],
-          20
-        );
-        floats.set(
-          theme.negative ??
-            theme.palette[
-              (group.description.palette + 1) % theme.palette.length
-            ],
-          52
+        writeStyleUniforms(
+          floats,
+          integers,
+          group.description,
+          bindings.coordinates,
+          theme,
+          pixelRatio,
+          resource
         );
         integers[24] = bindings.coordinates.x.type === 'i64' ? 1 : 0;
         integers[25] = bindings.coordinates.y.type === 'i64' ? 1 : 0;
@@ -316,11 +330,6 @@ export class WebGpuBackend implements Backend {
           group.description.mark,
           group.description.shape
         );
-        const extent = this.colors.get(layer.layer)?.extent;
-        floats.set(
-          [Number(extent?.[0] ?? 0), Number(extent?.[1] ?? 1), 0, 0],
-          40
-        );
         integers[44] = extra?.color?.type === 'i64' ? 1 : 0;
         integers[45] = group.description.mark === 'heatmap' ? 1 : 0;
         integers[46] = extra?.open?.type === 'i64' ? 1 : 0;
@@ -350,7 +359,8 @@ export class WebGpuBackend implements Backend {
     this.groups.clear();
     this.columns.dispose();
     this.bindings.clear();
-    this.colors.clear();
+    this.styles.forEach(style => style.dispose());
+    this.styles.clear();
     this.timer?.dispose();
     this.context.unconfigure();
   }
@@ -376,8 +386,9 @@ export class WebGpuBackend implements Backend {
   get bytes(): number {
     let { bytes } = this.columns;
     for (const group of this.groups.values()) {
-      bytes += group.geometry.capacity * 8 + 224;
+      bytes += group.geometry.capacity * 8 + 304;
     }
+    for (const style of this.styles.values()) bytes += style.bytes;
     return bytes + (this.timer?.bytes ?? 0);
   }
 }

@@ -9,6 +9,7 @@ import { tickFormatter } from './ticks';
 import Axes, { Grid } from './Axes';
 import styles from './SonarChart.css?inline';
 import BenchmarkHud from './BenchmarkHud';
+import Colorbars from './Colorbars';
 
 /** Browser boundary: owns the canvas/chrome, while the parent retains model ownership. */
 export default function SonarChart({
@@ -47,6 +48,19 @@ export default function SonarChart({
   formatter.current = format;
   const failure = useRef(onError);
   failure.current = onError;
+  const classes = model.spec?.options.class_names;
+  /** Read named chrome classes without coercing malformed JSON into CSS names. */
+  const chromeClass = (name: string): string | undefined => {
+    if (
+      classes === null ||
+      typeof classes !== 'object' ||
+      Array.isArray(classes)
+    ) {
+      return undefined;
+    }
+    const value = classes[name];
+    return typeof value === 'string' ? value : undefined;
+  };
   useEffect(() => {
     const element = container.current;
     const surface = canvas.current;
@@ -75,7 +89,11 @@ export default function SonarChart({
   return (
     <div
       ref={container}
-      className="sonar-chart"
+      className={`sonar-chart ${
+        typeof model.spec?.options.class_name === 'string'
+          ? model.spec.options.class_name
+          : ''
+      }`}
       data-testid="sonar-chart"
       aria-label="Sonar chart"
       style={
@@ -100,6 +118,12 @@ export default function SonarChart({
           theme={chrome.theme}
         />
       )}
+      {chrome !== undefined && error === undefined && (
+        <Colorbars
+          bars={chrome.colorbars ?? []}
+          className={chromeClass('colorbar')}
+        />
+      )}
       <canvas
         ref={canvas}
         data-testid="sonar-canvas"
@@ -112,6 +136,7 @@ export default function SonarChart({
           width={chrome.width}
           height={chrome.height}
           theme={chrome.theme}
+          className={chromeClass('axes')}
         />
       )}
       {error !== undefined && (

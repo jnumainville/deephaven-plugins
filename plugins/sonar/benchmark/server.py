@@ -27,6 +27,7 @@ def parse_args() -> argparse.Namespace:
             "heatmap_tick",
             "histogram_tick",
             "bar_tick",
+            "styling_tick",
         ],
         default="line_by",
     )
@@ -111,6 +112,21 @@ def build_figure(args: argparse.Namespace) -> Figure:
         )
         return sn.bar(
             source, x="Category", y="Y", by="Trace", barmode="relative", row_id="RowId"
+        )
+    if args.scenario == "styling_tick":
+        source = source.update(["Magnitude=abs(Y)", "Alpha=0.25 + 0.75*abs(sin(X))"])
+        return sn.scatter(
+            source,
+            x="X",
+            y="Y",
+            by="Trace",
+            color="Y",
+            size="Magnitude",
+            opacity="Alpha",
+            opacity_map="identity",
+            color_scale="plasma",
+            size_range=[2, 8],
+            row_id="RowId",
         )
     constructor = sn.scatter if args.scenario == "scatter_1m" else sn.line
     return constructor(source, x="X", y="Y", by="Trace", row_id="RowId")

@@ -58,6 +58,7 @@ class BenchmarkTest(unittest.TestCase):
     def test_mark_scenarios(self):
         """Build every new benchmark through the actual engine transform path."""
         for scenario, mark in (
+            ("styling_tick", "scatter"),
             ("ohlc_stream", "candlestick"),
             ("heatmap_tick", "heatmap"),
             ("histogram_tick", "histogram"),

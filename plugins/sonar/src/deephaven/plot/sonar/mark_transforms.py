@@ -14,6 +14,7 @@ from deephaven.updateby import cum_sum
 from .errors import Json, SonarError
 from .sources import Source
 from .spec import Channel, Layer
+from .style_channels import STYLE_CHANNELS
 from . import formulas as f
 
 
@@ -118,7 +119,7 @@ def validate_heatmap(
         raise SonarError("INVALID_OPTION", "Unknown heatmap aggregation")
     if "color" in channels and channels["color"].type == "cat":
         raise SonarError("INVALID_OPTION", "Heatmap color must be numeric")
-    if set(channels) - {"x", "y", "color"}:
+    if set(channels) - {"x", "y", *STYLE_CHANNELS}:
         raise SonarError(
             "INVALID_OPTION", "Heatmap aggregation supports x, y and color channels"
         )
@@ -191,7 +192,9 @@ def histogram(source: Source, layer: Layer) -> Table:
     table = table.where(f.histogram_filter(x, prefix)).update_view(
         f.histogram_bin(x, prefix, bins)
     )
-    table = table.count_by(count, by=[*source.by, lo, hi, bucket])
+    table = aggregate_styled(
+        table, layer, [*source.by, lo, hi, bucket], [agg.count_(count)], prefix
+    )
     norm = layer.options.get("histnorm", "")
     if norm in ("probability", "percent", "probability density"):
         total = prefix + "total"
@@ -221,14 +224,52 @@ def heatmap(source: Source, layer: Layer) -> Table:
     color = layer.channels["color"].column
     operation = layer.options.get("agg", "sum")
     if color not in source.table.definition or operation == "count":
-        return cast(Table, source.table.count_by(color, by=[*source.by, x, y]))
-    aggregation = {"sum": agg.sum_, "avg": agg.avg, "min": agg.min_, "max": agg.max_}
-    return cast(
-        Table,
-        source.table.agg_by(
-            aggregation[cast(str, operation)](color), by=[*source.by, x, y]
-        ),
+        aggregation = agg.count_(color)
+    else:
+        operations = {"sum": agg.sum_, "avg": agg.avg, "min": agg.min_, "max": agg.max_}
+        aggregation = operations[cast(str, operation)](color)
+    return aggregate_styled(
+        source.table,
+        layer,
+        list(dict.fromkeys([*source.by, x, y])),
+        [aggregation],
+        prefix_for(source),
+        skip=("color",),
     )
+
+
+def aggregate_styled(
+    table: Table,
+    layer: Layer,
+    by: list[str],
+    aggregations: list[agg.Aggregation],
+    prefix: str,
+    skip: tuple[str, ...] = (),
+) -> Table:
+    """Preserve styles only when each aggregate cell/bin has one unambiguous value."""
+    guards = []
+    seen = set(by)
+    for name in STYLE_CHANNELS:
+        channel = layer.channels.get(name)
+        if channel is None or channel.column in seen or name in skip:
+            continue
+        seen.add(channel.column)
+        count = prefix + "distinct_" + name
+        aggregations.extend(
+            [
+                agg.first(channel.column),
+                agg.count_distinct(f"{count}={channel.column}", count_nulls=True),
+            ]
+        )
+        message = f.literal(
+            f"INVALID_STYLE: {name} must be constant within each aggregate bin/cell"
+        )
+        guards.append(
+            f'java.util.Objects.requireNonNull({count} <= 1 ? "" : (String)null, '
+            f"{message}).length() == 0"
+        )
+    result = table.agg_by(aggregations, by=by)
+    return cast(Table, result.where(guards) if guards else result)
 
 
 def prepare_table(source: Source, layer: Layer) -> Table:

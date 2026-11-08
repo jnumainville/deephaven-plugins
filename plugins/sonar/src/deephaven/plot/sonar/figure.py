@@ -16,6 +16,8 @@ from .pipeline import Option, resolve_channels, resolve_axis
 from .sources import Resources, Source
 from .spec import Axis, Layer, Spec, from_dict, to_dict
 from .tables import _align, build_tables, required_schemas, table_schema
+from .styling import normalize_styles
+from .style_channels import STYLE_CHANNELS
 
 Selector = int | str | Callable[[Layer], bool] | None
 
@@ -172,7 +174,7 @@ class Figure:
                     direction, {key[7:]: cast(Json, value)}
                 )
             else:
-                if isinstance(value, Axis):
+                if isinstance(value, (Axis, Table)):
                     raise SonarError("INVALID_OPTION", f"{key} does not accept an Axis")
                 properties[key] = value
         return Figure(replace(result._spec, options=properties), result._bindings)
@@ -248,15 +250,40 @@ class Figure:
     ) -> Figure:
         """Update matching layers. A source-column value rewires a channel."""
         self._ensure_open()
-        layers = tuple(
-            self._patch_layer(l, patch)
-            if _matches(l, i, selector) and (kind is None or l.mark == kind)
-            else l
-            for i, l in enumerate(self._spec.layers)
-        )
-        return Figure(replace(self._spec, layers=layers), self._bindings)
+        bindings = dict(self._bindings)
+        layers = []
+        for i, layer in enumerate(self._spec.layers):
+            if _matches(layer, i, selector) and (kind is None or layer.mark == kind):
+                layer, bindings[layer.id] = self._patch_layer(layer, patch)
+            layers.append(layer)
+        return Figure(replace(self._spec, layers=tuple(layers)), bindings)
 
-    def _patch_layer(self, layer: Layer, patch: Mapping[str, Option]) -> Layer:
+    def update_groups(self, where: str, **style: Json) -> Figure:
+        """Append an engine-evaluated group rule; later rules override earlier rules."""
+        self._ensure_open()
+        if not isinstance(where, str) or not where:
+            raise SonarError("INVALID_STYLE", "where must be a Deephaven formula")
+        layers = []
+        for layer in self._spec.layers:
+            if not isinstance(self._bindings[layer.id], Source):
+                raise SonarError(
+                    "SOURCE_UNAVAILABLE", "Group rules require the original source"
+                )
+            rules = layer.options.get("group_rules", [])
+            if not isinstance(rules, list):
+                raise SonarError("INVALID_STYLE", "group_rules must be a list")
+            rule: Json = {"where": where, "style": dict(style)}
+            options: dict[str, Json] = {
+                **layer.options,
+                "style_keys": True,
+                "group_rules": [*rules, rule],
+            }
+            layers.append(replace(layer, options=options))
+        return Figure(replace(self._spec, layers=tuple(layers)), self._bindings)
+
+    def _patch_layer(
+        self, layer: Layer, patch: Mapping[str, Option]
+    ) -> tuple[Layer, Binding]:
         """Rewire source channels or patch metadata on one immutable layer."""
         binding = self._bindings[layer.id]
         columns = {
@@ -265,11 +292,21 @@ class Figure:
             if not isinstance(binding, Source) or c.column in binding.table.definition
         }
         options = dict(layer.options)
+        if isinstance(binding, Source):
+            binding, columns, normalized = normalize_styles(binding, columns, patch)
+            patch = normalized
         for name, value in patch.items():
-            is_column = isinstance(value, str) and (
-                name in columns
-                or isinstance(binding, Source)
-                and value in binding.table.definition
+            style_option = any(
+                name.startswith(channel + "_") for channel in STYLE_CHANNELS
+            )
+            is_column = (
+                not style_option
+                and isinstance(value, str)
+                and (
+                    name in columns
+                    or isinstance(binding, Source)
+                    and value in binding.table.definition
+                )
             )
             if name in ("x_axis", "y_axis"):
                 if not isinstance(value, str):
@@ -288,7 +325,7 @@ class Figure:
                         "Imported specs cannot rewire source channels",
                     )
                 columns[name] = cast(str, value)
-            elif isinstance(value, Axis):
+            elif isinstance(value, (Axis, Table)):
                 raise SonarError(
                     "INVALID_OPTION", "Use update_axes to change axis definitions"
                 )
@@ -299,7 +336,16 @@ class Figure:
             if isinstance(binding, Source)
             else layer.channels
         )
-        return replace(layer, channels=channels, options=options)
+        if isinstance(binding, Source):
+            if (
+                binding.style_maps
+                or binding.style_columns
+                or options.get("group_rules")
+            ):
+                options["style_keys"] = True
+            else:
+                options.pop("style_keys", None)
+        return replace(layer, channels=channels, options=options), binding
 
 
 def from_spec(spec: dict[str, Json], tables: Mapping[str, Table]) -> Figure:

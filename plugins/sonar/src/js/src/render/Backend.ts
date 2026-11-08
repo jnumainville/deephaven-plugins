@@ -1,6 +1,7 @@
 import type { ArenaChanges, MarkArena } from '../model/MarkArena';
 import type { Channel } from '../spec/sonar-spec';
 import type { AxisScale } from './AxisScale';
+import type { StyleEncoding } from './StyleEncoding';
 
 export type Color = readonly [number, number, number, number];
 
@@ -15,6 +16,8 @@ export interface SonarTheme {
   readonly font: string;
   readonly positive?: Color;
   readonly negative?: Color;
+  readonly resolveColor?: (value: string) => Color;
+  readonly resolveSymbol?: (path: string) => Float32Array;
 }
 
 /** A source-ordered group of lines or points using stable arena slot addresses. */
@@ -27,6 +30,8 @@ export interface DrawGroup {
   readonly mark?: string;
   readonly shape?: string;
   readonly mode?: string;
+  readonly group?: bigint;
+  readonly grouped?: boolean;
 }
 
 /** One layer's coordinate bindings; category ids have already been positioned. */
@@ -39,6 +44,7 @@ export interface Coordinates {
   readonly cellWidth?: number;
   readonly cellHeight?: number;
   readonly horizontal?: boolean;
+  readonly style?: StyleEncoding;
 }
 
 /** Layout is expressed in physical pixels so a worker can render without DOM. */

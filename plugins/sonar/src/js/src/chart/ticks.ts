@@ -1,7 +1,30 @@
 import type { dh } from '@deephaven/jsapi-types';
-import type { ChartAxis } from '../render/SonarRenderer';
-import { scaleValue } from '../render/AxisScale';
+import type { ChartAxis, SonarRenderer } from '../render/SonarRenderer';
+import { makeScale, scaleValue } from '../render/AxisScale';
 import type { Scalar } from '../render/values';
+import type { Colorbar } from './Colorbars';
+
+/** Format colorbar endpoints through the same Deephaven user settings as plot axes. */
+export function colorbarChrome(
+  renderer: SonarRenderer,
+  format: (axis: ChartAxis, value: Scalar) => string
+): readonly Colorbar[] {
+  return renderer.colorbars().map(bar => {
+    const axis: ChartAxis = {
+      id: `color-${bar.layer}`,
+      dimension: 'y',
+      side: 'right',
+      offset: 0,
+      categories: [],
+      options: {},
+      scale: makeScale(
+        { type: 'linear', side: null, options: {} },
+        { column: bar.label, slot: '', type: 'f64', dtype: 'double' }
+      ),
+    };
+    return { ...bar, labels: bar.domain.map(value => format(axis, value)) };
+  });
+}
 
 /** One normalized axis position and the value passed to the user's formatter. */
 export interface Tick {

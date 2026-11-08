@@ -1,6 +1,7 @@
 import type { ChartAxis } from '../render/SonarRenderer';
 import type { SonarTheme, Viewport } from '../render/Backend';
 import type { Tick } from './ticks';
+import type { Colorbar } from './Colorbars';
 
 export interface AxisChrome extends ChartAxis {
   readonly ticks: readonly Tick[];
@@ -13,6 +14,7 @@ export interface ChartChrome {
   readonly axes: readonly AxisChrome[];
   readonly viewport: Viewport;
   readonly theme: SonarTheme;
+  readonly colorbars?: readonly Colorbar[];
 }
 
 /** Draw gridlines beneath the transparent mark canvas, once per dimension. */
@@ -22,7 +24,7 @@ export function Grid({
   width,
   height,
   theme,
-}: ChartChrome): JSX.Element {
+}: Omit<ChartChrome, 'colorbars'>): JSX.Element {
   const primary = new Set<string>();
   return (
     <svg
@@ -63,16 +65,18 @@ export default function Axes({
   width,
   height,
   theme,
+  className,
 }: {
   axes: readonly AxisChrome[];
   viewport: Viewport;
   width: number;
   height: number;
   theme: SonarTheme;
+  className?: string;
 }): JSX.Element {
   return (
     <svg
-      className="sonar-axes"
+      className={`sonar-axes ${className ?? ''}`}
       width={width}
       height={height}
       aria-label="Chart axes"

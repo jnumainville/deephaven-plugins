@@ -36,9 +36,8 @@ restored = sn.from_spec(figure.spec, figure.tables)
   `update(axes={"volume": {"side": "right"}})`. Axis metadata is preserved;
   compatible named axes render on any side; calendars and follow behavior
   arrive in later PRs.
-- Style, streaming, interaction and transform options are JSON metadata in
-  this foundation, not implemented renderer features. Runtime group style maps,
-  rules, and callbacks arrive in their respective PRs.
+- Styling channels, group maps and ordered group rules are implemented below.
+  Streaming controls, richer interaction and callbacks remain later PRs.
 - `spec` reads return detached JSON dictionaries. Assigning `figure.spec`
   validates a replacement; use `from_spec` to construct a separate value.
 - `close()` is idempotent and releases this figure's exports. Composed and
@@ -88,19 +87,120 @@ cells = sn.heatmap(data, "Category", "Sym", color="Y", agg="avg")
   Binning uses doubles; it is not an exact-int64 or temporal histogram.
 - Heatmaps aggregate repeated `(by, x, y)` cells with `agg="sum"` (default),
   `avg`, `min`, `max`, or `count`. Omit `color` to count observations.
-  The initial continuous color ramp is automatic; configurable scales and
-  colorbars arrive with styling. Sparse cells remain absent, not zero-filled.
+  Continuous color scales and colorbars are automatic and configurable.
+  Sparse cells remain absent, not zero-filled.
 - `sn.mark(data, "rect", channels={"x": ..., "x2": ..., "y": ..., "y2": ...})`
   uses explicit corners. A `rule` with only x or y spans the other axis;
   x/y/x2/y2 specify a finite segment.
-- OHLC/candlestick autorange includes all four price channels. Bodies/wicks use
-  host positive/negative colors, overridable with `--sn-positive-color` and
-  `--sn-negative-color`. Doji bodies retain a one-pixel minimum.
+- OHLC/candlestick autorange includes all four price channels. Grouped rising
+  candles share their group's line color; ungrouped rising candles use
+  `--sn-positive-color`. Falling candles use `--sn-negative-color`. Explicit
+  color styles override direction colors. Doji bodies retain a one-pixel minimum.
 - Stacking/binning/cell aggregation runs in the engine, without Python
   listeners. Aggregate rows get engine-owned identities; raw bar/area rows retain
   their source identity. There are still exactly two exported transport tables.
   Optional preprocessing is built only for marks requesting it; line/scatter
   allocate no binning/stacking tables or extra coordinate buffers.
+
+### Styling
+
+```python
+from deephaven import empty_table
+import deephaven.plot.sonar as sn
+
+data = empty_table(80).update(
+    [
+        "X=(double)(ii / 2)",
+        "Sym=ii % 2 == 0 ? `A` : `B`",
+        "Y=(Sym == `A` ? 2.0 : 5.0) + sin(X / 10.0)",
+        "High=Y + 0.1 + 0.4 * abs(sin(X / 5.0))",
+        "Low=Y - 0.1",
+    ]
+)
+styled = sn.scatter(
+    data,
+    "X",
+    "Y",
+    by="Sym",
+    color="Y",
+    color_scale="plasma",
+    size="High - Low",
+    size_range=[3, 10],
+    opacity=0.8,
+    symbol_map={"A": "diamond", "B": "square"},
+    class_names={"axes": "my-axes", "colorbar": "my-colorbar"},
+)
+highlighted = styled.update_groups("Sym == `A`", color="red", line_width=3)
+literal = styled.update_layers(color="rgba(0, 100, 255, 0.8)")
+```
+
+- Every shortcut exposes explicit registry-generated styling kwargs. `color`,
+  `size` (point radius in CSS pixels), and `opacity` accept source columns,
+  engine formulas, or literals. Numeric color uses a continuous ramp; numeric
+  size/opacity use live linear domains. `size_range`/`opacity_range` set output
+  endpoints; `*_map="identity"` uses values directly. Nulls fall through to
+  group/layer defaults. Numeric scale names other than `linear` are rejected.
+- Color scales: `viridis` (default), `plasma`, `rdbu`, or a list of CSS color
+  stops. `color_range=[low_color, high_color]` overrides ramp endpoints.
+  `color_scale="eq_hist"` builds a duplicate-aware empirical CDF in the engine;
+  its colorbar shows percentiles, not original numeric values. Optional numeric
+  colorbars use the same ramp as the shader and Deephaven number formatting.
+- Categorical color uses the palette by default. `color_map="identity"` treats
+  column/formula values as CSS colors; for example,
+  ``color="Sym == `A` ? `red` : null"``. Dict `*_map` values map channel values
+  to styles, or group values when no channel is supplied. Multi-column group
+  keys use JSON arrays of their displayed values.
+- `symbol`, `line_width`, and `line_dash` are group-only. Source columns or
+  formulas must be constant within each `by` group; disagreement fails
+  explicitly. Widths are literal CSS pixels, not continuous scales.
+  Symbols: `circle`, `square`, `diamond`, `triangle`, `cross`, `x`, or an SVG
+  path beginning with `M`/`m`. SVG paths are lazy 64-pixel alpha masks, not
+  resolution-independent vector meshes. Dashes: `solid`, `dash`, `dot`,
+  `dashdot`; phase restarts at each source segment.
+- `*_sequence` cycles styles in first-seen group order; `*_default` provides
+  fallback values. Without an explicit sequence, default group colors derive
+  from semantic group identity, consistently across layers, filtering and reload.
+  Styling payloads use float32; high-offset narrow style ranges do not have the
+  compensated precision of coordinate channels.
+- Histograms retain style values only when constant within an output bin;
+  heatmaps apply their requested color aggregation and require other styles
+  to be constant per cell. Ambiguous aggregate styles fail rather than picking
+  arbitrary observations. Raw styling columns are preserved when positional
+  transforms rewrite coordinates.
+
+A live Table map contains the original typed `by` columns and one style column
+named exactly `color`, `size`, `opacity`, `symbol`, `line_width`, or `line_dash`:
+
+```python
+from deephaven import empty_table, input_table, dtypes
+import deephaven.plot.sonar as sn
+
+data = empty_table(200).update(
+    [
+        "X=(double)(ii / 2)",
+        "Sym=ii % 2 == 0 ? `A` : `B`",
+        "Y=(Sym == `A` ? 2.0 : 5.0) + sin(X / 10.0)",
+    ]
+)
+colors = input_table({"Sym": dtypes.string, "color": dtypes.string}, key_cols="Sym")
+mapped = sn.line(data, "X", "Y", by="Sym", color_map=colors)
+colors.add(empty_table(1).update(["Sym=`A`", "color=`salmon`"]))
+```
+
+Engine joins update existing and future groups through the existing `keys`
+subscription, without extra exported tables, Python callbacks, row-payload
+repacking, or `FIGURE` messages. Null map values fall through. Non-null Table
+map/group-rule overrides beat row channels. `update_groups` returns a new figure
+with ordered engine predicates over original `by` columns; later rules win.
+Installing a new immutable figure is not an in-place command to an already
+displayed widget; subsequent source/map ticks need no spec replacement.
+
+Styling is opt-in: plain figures allocate no style-row buffer or map joins;
+group-only styles travel once in `keys`; row styles upload only dirty ranges.
+Scale-domain changes update uniforms rather than rewriting all rows. CSS color
+decoding is cached; SVG work is deferred until a custom symbol is requested.
+`class_name` styles the chart root; `class_names` currently supports `axes` and
+`colorbar`. Tooltip/legend classes take effect when those components arrive.
 
 ## Transport v1
 
@@ -114,10 +214,10 @@ Exactly two tables cross the export boundary, regardless of composition size.
 Internal per-layer engine tables are merged; no Python per-tick listener,
 per-layer client subscription, or per-row Python callback is used.
 
-| Table | Columns |
-| --- | --- |
-| `marks` | `Layer` int, `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int; typed channel slots |
-| `keys` | `Kind` int (0 group, 1 category), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings |
+| Table   | Columns                                                                                                                                                                         |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `marks` | `Layer` int, `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int; typed channel slots                                                                                            |
+| `keys`  | `Kind` int (0 group, 1 category), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` group overrides |
 
 - Slots: `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category ids.
   Slots are reused across layers: width is the maximum per-type channel count
@@ -191,8 +291,7 @@ as evidence of end-to-end ingestion performance.
 
 Disconnects are terminal with an explicit reopen instruction; automatic
 reconnection is not implemented. Client commands and live spec patches are
-explicitly rejected. Selection/hover/legend UI, channel-driven styles, and
-generated LOD remain later PRs.
+explicitly rejected. Selection/hover/legend UI and generated LOD remain later PRs.
 
 ## Renderer and browser boundary
 
@@ -265,7 +364,8 @@ The driver starts and stops its own loopback server (port 10025), opens the
 by ten. The benchmark engine explicitly uses 100 ms update cycles; it does not
 reconfigure another server.
 `ohlc_stream`, `heatmap_tick`, `histogram_tick`, and `bar_tick` exercise the
-additional marks. For aggregated scenarios, the requested source row rate is
+additional marks. `styling_tick` exercises ticking numeric color, size, opacity
+and colorbar chrome through the installed plugin. For aggregated scenarios, the requested source row rate is
 not the measured number of resulting marks applied by the client.
 
 - `--headed` enables native GPU testing where headless Chromium exposes only
@@ -283,20 +383,20 @@ not the measured number of resulting marks applied by the client.
   metadata records the installed Python plugin version and local built JS bundle
   SHA-256; rebuild/reinstall before measuring so that bundle matches the server.
 
-| JSON field | Meaning |
-| --- | --- |
-| `metrics.fps` | GPU-completed frames per second, not rAF cadence |
-| `metrics.stages.cpu_frame` | CPU draw preparation, including sync/upload when required |
-| `metrics.gpu_ms_per_frame` | Optional timestamp-query render-pass duration; otherwise null |
-| `metrics.ingest_rows_per_s` | Applied added/modified rows per second; excludes snapshots |
-| `metrics.stages.transport_decode` | Changed-cell copying **and** full-index reconciliation |
-| `metrics.stages.reconcile` | Subset of transport cost: full-index read and survivor matching |
-| `metrics.stages.arena_apply` / `sync_upload` | Storage/topology and GPU synchronization costs |
-| `metrics.stages.input_to_completion` | Handled input to GPU completion, not display presentation |
-| `startup.first_paint_ms` | Model construction to first GPU-completed data frame |
-| `startup.figure_open_to_completed_ms` | Console assignment to observed first completed frame |
-| `metrics.vram_mb` | Owned GPU buffer MiB; excludes swapchain, textures, and driver memory |
-| `interaction` | Browser rAF cadence/gaps and main-thread long tasks during zoom |
+| JSON field                                   | Meaning                                                               |
+| -------------------------------------------- | --------------------------------------------------------------------- |
+| `metrics.fps`                                | GPU-completed frames per second, not rAF cadence                      |
+| `metrics.stages.cpu_frame`                   | CPU draw preparation, including sync/upload when required             |
+| `metrics.gpu_ms_per_frame`                   | Optional timestamp-query render-pass duration; otherwise null         |
+| `metrics.ingest_rows_per_s`                  | Applied added/modified rows per second; excludes snapshots            |
+| `metrics.stages.transport_decode`            | Changed-cell copying **and** full-index reconciliation                |
+| `metrics.stages.reconcile`                   | Subset of transport cost: full-index read and survivor matching       |
+| `metrics.stages.arena_apply` / `sync_upload` | Storage/topology and GPU synchronization costs                        |
+| `metrics.stages.input_to_completion`         | Handled input to GPU completion, not display presentation             |
+| `startup.first_paint_ms`                     | Model construction to first GPU-completed data frame                  |
+| `startup.figure_open_to_completed_ms`        | Console assignment to observed first completed frame                  |
+| `metrics.vram_mb`                            | Owned GPU buffer MiB; excludes swapchain, textures, and driver memory |
+| `interaction`                                | Browser rAF cadence/gaps and main-thread long tasks during zoom       |
 
 Percentiles retain at most 4096 timing samples; aggregate counts, means, and
 maxima cover the whole measurement window. Picking remains unimplemented

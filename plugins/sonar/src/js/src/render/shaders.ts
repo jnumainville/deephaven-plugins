@@ -1,3 +1,5 @@
+import { STYLE_SHADER } from './styleShader';
+
 /** Vertex-pulled quads preserve raw integer words until after origin subtraction. */
 export const MARK_SHADER = /* wgsl */ `
 struct Axis {
@@ -14,12 +16,17 @@ struct Frame {
   xType: u32, yType: u32, kind: u32, shape: u32,
   cell: vec2<f32>, groups: f32, groupIndex: f32,
   x2Type: u32, y2Type: u32, hasX2: u32, hasY2: u32,
-  horizontal: u32, primitives: u32, unused0: vec2<u32>,
+  horizontal: u32, primitives: u32, dashDot: u32, explicitColor: u32,
   colorRange: vec4<f32>,
   colorType: u32, colorEnabled: u32, openType: u32, closeType: u32,
   capacity: u32, start: u32, count: u32, unused2: u32,
   negativeColor: vec4<f32>,
+  stylesEnabled: u32, rampOffset: u32, rampCount: u32, symbol: u32,
+  colorDomain: vec2<f32>, pixelRatio: f32, symbolOffset: u32,
+  sizeScale: vec4<f32>, opacityScale: vec4<f32>,
+  opacity: f32, dashOn: f32, dashOff: f32, styleOverrides: u32,
 }
+struct RowStyle { color: vec4<f32>, values: vec4<f32> }
 @group(0) @binding(0) var<storage, read> xs: array<vec2<u32>>;
 @group(0) @binding(1) var<storage, read> ys: array<vec2<u32>>;
 @group(0) @binding(2) var<storage, read> indices: array<vec2<u32>>;
@@ -28,7 +35,7 @@ struct Frame {
 @group(0) @binding(5) var<storage, read> yEnds: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read> opens: array<vec2<u32>>;
 @group(0) @binding(7) var<storage, read> closes: array<vec2<u32>>;
-@group(0) @binding(8) var<storage, read> colors: array<vec2<u32>>;
+@group(0) @binding(8) var<storage, read> rowStyles: array<RowStyle>;
 
 struct Vertex {
   @builtin(position) position: vec4<f32>,
@@ -38,6 +45,7 @@ struct Vertex {
   @location(3) @interpolate(flat) solid: u32,
   @location(4) @interpolate(flat) color: vec4<f32>,
 }
+${STYLE_SHADER}
 
 // Signed 64-bit subtraction in words precedes all float conversion.
 fn integerDelta(value: vec2<u32>, origin: vec2<u32>) -> f32 {
@@ -161,7 +169,10 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
     validValue(xs[pair.y], frame.xType, frame.x) &&
     validValue(ys[pair.y], frame.yType, frame.y);
   var output: Vertex;
-  output.color = frame.color;
+  output.color = rowColor(pair.x);
+  output.color.a *= rowOpacity(pair.x);
+  let radius = rowRadius(pair.x);
+  if frame.kind == 1u && radius <= 0.0 { valid = false; }
   var solid = false;
   if frame.kind == 0u || frame.kind == 3u {
     let a = start;
@@ -218,7 +229,10 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
     let right = shiftedCoordinate(xs[pair.x], frame.xType, frame.x, frame.cell.x * 0.35) * frame.viewport.x;
     let open = yPosition(opens[pair.x], frame.openType);
     let close = yPosition(closes[pair.x], frame.closeType);
-    if close > open { output.color = frame.negativeColor; }
+    if close > open && frame.explicitColor == 0u {
+      output.color = frame.negativeColor;
+      output.color.a *= rowOpacity(pair.x);
+    }
     end.y = yPosition(yEnds[pair.x], frame.y2Type);
     if piece > 0u {
       if frame.kind == 4u {
@@ -252,16 +266,7 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
       end = vec2<f32>(start.x, frame.viewport.y);
     }
   }
-  if frame.colorEnabled != 0u {
-    let value = select(bitcast<f32>(colors[pair.x].x) + bitcast<f32>(colors[pair.x].y),
-      integerDelta(colors[pair.x], vec2<u32>(0)), frame.colorType == 1u);
-    valid = valid && validValue(colors[pair.x], frame.colorType,
-      Axis(vec2<u32>(0), vec2<f32>(0), vec2<f32>(0, 1), 0u, 0.0));
-    let t = clamp((value - frame.colorRange.x) / max(frame.colorRange.y - frame.colorRange.x, 0.00001), 0.0, 1.0);
-    output.color = vec4<f32>(mix(vec3<f32>(0.267, 0.005, 0.329),
-      vec3<f32>(0.993, 0.906, 0.144), t), frame.color.a);
-  }
-  let margin = max(frame.radius, frame.width) + 1.0;
+  let margin = max(radius, frame.width) + 1.0;
   if !valid || max(start.x, end.x) < -margin ||
     min(start.x, end.x) > frame.viewport.x + margin ||
     max(start.y, end.y) < -margin ||
@@ -273,9 +278,8 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
   if solid {
     pixel = mix(start, end, (corner + vec2<f32>(1)) * 0.5);
   } else if frame.kind == 1u {
-    let radius = frame.radius + 1.0;
-    output.local = corner * radius;
-    output.extent = vec2<f32>(frame.radius, frame.radius);
+    output.local = corner * (radius + 1.0);
+    output.extent = vec2<f32>(radius, radius);
     pixel = start + output.local;
   } else {
     let length = distance(start, end);
@@ -301,8 +305,18 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
   }
   var distance: f32;
   if frame.kind == 1u {
-    distance = length(input.local) - input.extent.x;
+    distance = symbolDistance(input.local, input.extent.x);
   } else {
+    if frame.width <= 0.0 { discard; }
+    if frame.dashOn > 0.0 {
+      let dot = 2.0 * frame.pixelRatio;
+      let period = frame.dashOn + frame.dashOff +
+        select(0.0, dot + frame.dashOff, frame.dashDot != 0u);
+      let phase = (input.local.x + input.extent.x) % period;
+      if phase > frame.dashOn &&
+        (frame.dashDot == 0u || phase < frame.dashOn + frame.dashOff ||
+          phase > frame.dashOn + frame.dashOff + dot) { discard; }
+    }
     distance = length(vec2<f32>(max(abs(input.local.x) - input.extent.x, 0.0),
       input.local.y)) - input.extent.y;
   }

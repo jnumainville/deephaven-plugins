@@ -10,6 +10,7 @@ from .pipeline import Option
 from .errors import Json
 from .spec import Axis
 from .sources import SourceInput
+from deephaven.table import Table
 
 
 def line(
@@ -21,6 +22,42 @@ def line(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Connect rows in table order within each group.
@@ -33,11 +70,86 @@ def line(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "line",
@@ -46,6 +158,7 @@ def line(
         row_id=row_id,
         axes=axes,
         channels={"x": x, "y": y},
+        **styling,
         **options,
     )
 
@@ -59,6 +172,42 @@ def scatter(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Draw one point per source row.
@@ -71,11 +220,86 @@ def scatter(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "scatter",
@@ -84,6 +308,7 @@ def scatter(
         row_id=row_id,
         axes=axes,
         channels={"x": x, "y": y},
+        **styling,
         **options,
     )
 
@@ -97,6 +322,42 @@ def bar(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Draw bars from mapped columns.
@@ -109,11 +370,86 @@ def bar(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "bar",
@@ -122,6 +458,7 @@ def bar(
         row_id=row_id,
         axes=axes,
         channels={"x": x, "y": y},
+        **styling,
         **options,
     )
 
@@ -135,6 +472,42 @@ def area(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Draw a filled line.
@@ -147,11 +520,86 @@ def area(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "area",
@@ -160,6 +608,7 @@ def area(
         row_id=row_id,
         axes=axes,
         channels={"x": x, "y": y},
+        **styling,
         **options,
     )
 
@@ -176,6 +625,42 @@ def ohlc(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Draw OHLC price bars.
@@ -191,11 +676,86 @@ def ohlc(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "ohlc",
@@ -204,6 +764,7 @@ def ohlc(
         row_id=row_id,
         axes=axes,
         channels={"x": x, "open": open, "high": high, "low": low, "close": close},
+        **styling,
         **options,
     )
 
@@ -220,6 +781,42 @@ def candlestick(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Draw OHLC candlesticks.
@@ -235,11 +832,86 @@ def candlestick(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "candlestick",
@@ -248,6 +920,7 @@ def candlestick(
         row_id=row_id,
         axes=axes,
         channels={"x": x, "open": open, "high": high, "low": low, "close": close},
+        **styling,
         **options,
     )
 
@@ -260,6 +933,42 @@ def histogram(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Bin numeric rows per group using engine aggregations.
@@ -271,11 +980,86 @@ def histogram(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "histogram",
@@ -284,6 +1068,7 @@ def histogram(
         row_id=row_id,
         axes=axes,
         channels={"x": x},
+        **styling,
         **options,
     )
 
@@ -297,6 +1082,42 @@ def heatmap(
     columns: Sequence[str] | None = None,
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
+    color: Json = None,
+    color_map: Json | Table = None,
+    color_sequence: Json = None,
+    color_scale: Json = None,
+    color_range: Json = None,
+    color_default: Json = None,
+    size: Json = None,
+    size_map: Json | Table = None,
+    size_sequence: Json = None,
+    size_scale: Json = None,
+    size_range: Json = None,
+    size_default: Json = None,
+    opacity: Json = None,
+    opacity_map: Json | Table = None,
+    opacity_sequence: Json = None,
+    opacity_scale: Json = None,
+    opacity_range: Json = None,
+    opacity_default: Json = None,
+    symbol: Json = None,
+    symbol_map: Json | Table = None,
+    symbol_sequence: Json = None,
+    symbol_scale: Json = None,
+    symbol_range: Json = None,
+    symbol_default: Json = None,
+    line_width: Json = None,
+    line_width_map: Json | Table = None,
+    line_width_sequence: Json = None,
+    line_width_scale: Json = None,
+    line_width_range: Json = None,
+    line_width_default: Json = None,
+    line_dash: Json = None,
+    line_dash_map: Json | Table = None,
+    line_dash_sequence: Json = None,
+    line_dash_scale: Json = None,
+    line_dash_range: Json = None,
+    line_dash_default: Json = None,
     **options: Option,
 ) -> Figure:
     """Draw a rectilinear color field.
@@ -309,11 +1130,86 @@ def heatmap(
         columns: Column names for NumPy input.
         row_id: Optional unique long identity column; otherwise engine-assigned.
         axes: Named axis definitions.
-        **options: JSON chart metadata; behavior arrives in subsequent Sonar PRs.
+        color: CSS color or numeric/categorical encoding.
+        color_map: Optional map configuration for color.
+        color_sequence: Optional sequence configuration for color.
+        color_scale: Optional scale configuration for color.
+        color_range: Optional range configuration for color.
+        color_default: Optional default configuration for color.
+        size: Point radius in CSS pixels.
+        size_map: Optional map configuration for size.
+        size_sequence: Optional sequence configuration for size.
+        size_scale: Optional scale configuration for size.
+        size_range: Optional range configuration for size.
+        size_default: Optional default configuration for size.
+        opacity: Mark opacity between zero and one.
+        opacity_map: Optional map configuration for opacity.
+        opacity_sequence: Optional sequence configuration for opacity.
+        opacity_scale: Optional scale configuration for opacity.
+        opacity_range: Optional range configuration for opacity.
+        opacity_default: Optional default configuration for opacity.
+        symbol: Group point symbol name or SVG path.
+        symbol_map: Optional map configuration for symbol.
+        symbol_sequence: Optional sequence configuration for symbol.
+        symbol_scale: Optional scale configuration for symbol.
+        symbol_range: Optional range configuration for symbol.
+        symbol_default: Optional default configuration for symbol.
+        line_width: Group stroke width in CSS pixels.
+        line_width_map: Optional map configuration for line_width.
+        line_width_sequence: Optional sequence configuration for line_width.
+        line_width_scale: Optional scale configuration for line_width.
+        line_width_range: Optional range configuration for line_width.
+        line_width_default: Optional default configuration for line_width.
+        line_dash: Group dash pattern name.
+        line_dash_map: Optional map configuration for line_dash.
+        line_dash_sequence: Optional sequence configuration for line_dash.
+        line_dash_scale: Optional scale configuration for line_dash.
+        line_dash_range: Optional range configuration for line_dash.
+        line_dash_default: Optional default configuration for line_dash.
+        **options: Additional mark, axis, and chart options.
 
     Returns:
         An immutable figure with lazily materialized marks and keys tables.
     """
+    styling: dict[str, Option] = {
+        "color": color,
+        "color_map": color_map,
+        "color_sequence": color_sequence,
+        "color_scale": color_scale,
+        "color_range": color_range,
+        "color_default": color_default,
+        "size": size,
+        "size_map": size_map,
+        "size_sequence": size_sequence,
+        "size_scale": size_scale,
+        "size_range": size_range,
+        "size_default": size_default,
+        "opacity": opacity,
+        "opacity_map": opacity_map,
+        "opacity_sequence": opacity_sequence,
+        "opacity_scale": opacity_scale,
+        "opacity_range": opacity_range,
+        "opacity_default": opacity_default,
+        "symbol": symbol,
+        "symbol_map": symbol_map,
+        "symbol_sequence": symbol_sequence,
+        "symbol_scale": symbol_scale,
+        "symbol_range": symbol_range,
+        "symbol_default": symbol_default,
+        "line_width": line_width,
+        "line_width_map": line_width_map,
+        "line_width_sequence": line_width_sequence,
+        "line_width_scale": line_width_scale,
+        "line_width_range": line_width_range,
+        "line_width_default": line_width_default,
+        "line_dash": line_dash,
+        "line_dash_map": line_dash_map,
+        "line_dash_sequence": line_dash_sequence,
+        "line_dash_scale": line_dash_scale,
+        "line_dash_range": line_dash_range,
+        "line_dash_default": line_dash_default,
+    }
+    styling = {name: value for name, value in styling.items() if value is not None}
     return mark(
         table,
         "heatmap",
@@ -322,5 +1218,6 @@ def heatmap(
         row_id=row_id,
         axes=axes,
         channels={"x": x, "y": y},
+        **styling,
         **options,
     )

@@ -11,6 +11,7 @@ import {
 } from './AxisScale';
 import { MarkSpacing, connectedSlots, positionChannels } from './MarkChannels';
 import { rendererAxes, type AxisState } from './RendererAxes';
+import { StyleEncoding, STYLE_NAMES } from './StyleEncoding';
 import type {
   Backend,
   Coordinates,
@@ -44,6 +45,8 @@ export class SonarRenderer {
 
   private readonly spacing = new MarkSpacing();
 
+  private readonly styles = new Map<number, StyleEncoding>();
+
   /** Validate only today's render capabilities; preserve the unrestricted wire grammar. */
   constructor(
     private readonly spec: Spec,
@@ -62,6 +65,21 @@ export class SonarRenderer {
     }
     this.layers = new Map(spec.layers.map(layer => [layer.id, layer]));
     this.axes = rendererAxes(spec, arena);
+    for (const layer of spec.layers) {
+      if (
+        layer.mark === 'heatmap' ||
+        layer.options.style_keys === true ||
+        STYLE_NAMES.some(
+          name =>
+            layer.channels[name] !== undefined ||
+            Object.keys(layer.options).some(
+              option => option === name || option.startsWith(`${name}_`)
+            )
+        )
+      ) {
+        this.styles.set(layer.id, new StyleEncoding(layer, arena, keys));
+      }
+    }
   }
 
   /** Consume coalesced model changes once, preserving untouched GPU payloads and indices. */
@@ -74,7 +92,7 @@ export class SonarRenderer {
         groups: new Set(this.arena.groupIds()),
       };
     }
-    const categoriesChanged = this.keyRevision !== this.keys.revision;
+    const categoriesChanged = this.keyRevision !== this.keys.categoryRevision;
     for (const [id, axis] of this.axes) {
       let extent: Extent | undefined;
       if (axisType(axis.definition, axis.channel) === 'category') {
@@ -124,11 +142,14 @@ export class SonarRenderer {
         (layer.mark === 'bar' && y.type === 'cat') ||
         (layer.mark === 'rule' && positional.x === undefined);
       const spacing = this.spacing.forLayer(this.arena, layer, changes);
+      const style = this.styles.get(layer.id);
+      style?.update(changes);
       coordinates.set(layer.id, {
         x,
         y,
         extra: layer.channels,
         horizontal,
+        style,
         cellWidth: spacing[0],
         cellHeight: spacing[1],
         xCategories: getOrThrow(this.axes, layer.x_axis).positions,
@@ -195,6 +216,8 @@ export class SonarRenderer {
             ? value.options.barmode
             : 'group',
         palette: this.keys.paletteSlot(group) ?? 0,
+        group,
+        grouped: value.by.length > 0,
         slots: connectedSlots(
           this.arena,
           value,
@@ -204,6 +227,7 @@ export class SonarRenderer {
       this.groups.set(id, description);
       changed.push(description);
     }
+
     if (categoriesChanged) {
       for (const [id, description] of this.groups) {
         const group = BigInt(id.split('/')[2]);
@@ -222,8 +246,32 @@ export class SonarRenderer {
       changed,
       categoriesChanged
     );
-    this.keyRevision = this.keys.revision;
+    this.keyRevision = this.keys.categoryRevision;
     this.initial = false;
+  }
+
+  /** Expose only active continuous color scales; no colorbar resources for plain charts. */
+  colorbars(): readonly {
+    layer: number;
+    label: string;
+    domain: readonly number[];
+    stops: readonly string[];
+  }[] {
+    return [...this.styles.values()].flatMap(style => {
+      const channel = style.layer.channels.color;
+      if (channel === undefined || channel.type === 'cat') return [];
+      return [
+        {
+          layer: style.layer.id,
+          label:
+            typeof style.layer.options.color_label === 'string'
+              ? style.layer.options.color_label
+              : channel.column,
+          domain: style.domains.get('color') ?? [0, 1],
+          stops: style.stops(),
+        },
+      ];
+    });
   }
 
   /** Resolve named axes and outward offsets without imposing an axis count limit. */
@@ -261,6 +309,7 @@ export class SonarRenderer {
         axis.offset + (axis.dimension === 'x' ? 44 : 64)
       );
     }
+    margins.right += this.colorbars().length * 80;
     return {
       x: margins.left,
       y: margins.top,

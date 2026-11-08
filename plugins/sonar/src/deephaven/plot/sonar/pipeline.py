@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Literal, cast
+from typing import Literal, TypeAlias, cast
 
 from .errors import Json, SonarError
 from .sources import Source
 from .spec import Axis, Channel, Layer, Layout, Pane, Spec
 from .mark_transforms import extra_channels, validate_mark
+from deephaven.table import Table
 
 NUMERIC = {
     "byte",
@@ -28,7 +29,7 @@ TIME = {
     "java.time.LocalTime",
 }
 CATEGORY = {"java.lang.String", "char", "java.lang.Boolean", "boolean"}
-Option = Json | Axis
+Option: TypeAlias = Json | Axis | Table
 
 
 @dataclass(frozen=True)
@@ -123,7 +124,11 @@ def resolve_channels(
         source,
         kind,
         resolved,
-        {key: value for key, value in options.items() if not isinstance(value, Axis)},
+        {
+            key: value
+            for key, value in options.items()
+            if not isinstance(value, (Axis, Table))
+        },
     )
     resolved = extra_channels(source, kind, resolved)
     axes: dict[str, Axis] = {}
@@ -138,7 +143,7 @@ def resolve_channels(
     properties = {
         key: value
         for key, value in options.items()
-        if key not in ("x_axis", "y_axis") and not isinstance(value, Axis)
+        if key not in ("x_axis", "y_axis") and not isinstance(value, (Axis, Table))
     }
     layer = Layer(
         0,
