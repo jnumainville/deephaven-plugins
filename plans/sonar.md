@@ -19,7 +19,7 @@ Package `deephaven.plot.sonar`, plugin `plugins/sonar`, import alias `sn`. Shape
 | Tier | Functions                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | M    | `line`, `scatter`, `bar`, `area`, `ohlc`, `candlestick`, `histogram`, `heatmap`                                                                                                                                                                                                                                                                                                                                                                                           |
-| A    | `box`, `violin`, `strip`, `ecdf`, `density_heatmap`, `density_contour`, `funnel`, `waterfall`, `timeline`, `pie`, `sunburst`, `treemap`, `icicle`, `scatter_polar`, `line_polar`, `bar_polar`, `scatter_ternary`, `parallel_coordinates`, `parallel_categories`, `choropleth`, `scatter_geo`, `line_geo`, `scatter_3d`, `line_3d`, `surface`, `imshow`, `sankey`, `network`, `indicator`, `calendar_heatmap`, `hexbin`, `splom`, `quiver`, `state_timeline`, `sparklines` |
+| A    | `box`, `violin`, `strip`, `ecdf`, `density_heatmap`, `density_contour`, `funnel`, `waterfall`, `timeline`, `pie`, `sunburst`, `treemap`, `icicle`, `scatter_polar`, `line_polar`, `bar_polar`, `scatter_ternary`, `choropleth`, `scatter_geo`, `line_geo`, `scatter_3d`, `line_3d`, `surface`, `imshow`, `sankey`, `network`, `indicator`, `calendar_heatmap`, `hexbin`, `splom`, `quiver`, `state_timeline`, `sparklines` |
 | M    | `sn.mark(table, kind, **channels)` for any mark kind; shortcuts call it. Kinds without a shortcut: (`rule`, `tick`, `errorbar`, `band`, `arc`, `link`, `arrow`, `vector`, `polygon`, `image`, `raster`, `contour`, `mesh`, `voronoi`, `text`)                                                                                                                                                                                                                             |
 | M    | `sn.render(fig, path=None, width=800, height=600, pick=None) -> bytes \| HitResult` · `sn.schema() -> dict` · `sn.lint(fig)` ≡ `fig.validate()`                                                                                                                                                                                                                                                                                                                           |
 | A    | `sn.pivot(source, rows, columns, values, agg="sum", kind="bar", totals=False, values_as="panes")` · `sn.from_pivot(pivot_table, **same)`                                                                                                                                                                                                                                                                                                                                  |
@@ -34,7 +34,7 @@ Every chart function's first argument accepts:
 | `PartitionedTable`                                             | Key columns join `by`; constituents merge into one source                      |
 | `RollupTable` / `TreeTable`                                    | Hierarchy levels become `drilldown` levels (A)                                 |
 | Vector / array columns (`group_by`, `rolling_group` output)    | Server `ungroup` to one row per element; row identity kept for hover/selection |
-| `InputTable`                                                   | Used as is; `editable=True` writes drags back (A)                              |
+| `InputTable`                                                   | Used as is; ticks                                                              |
 | `pandas.DataFrame`, `pyarrow.Table`, `polars.DataFrame`        | `deephaven.pandas/arrow.to_table` (polars via `to_arrow()`); static            |
 | `numpy` array + column names, dict of sequences, list of dicts | `deephaven.numpy.to_table` / `new_table`; static                               |
 
@@ -44,10 +44,10 @@ Every chart function takes that source, its data channels (`x`, `y`, `open`, …
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | style     | § Styling                                                                                                                                                                                    |
 | axes      | `x_axis=`, `y_axis=` (§ Axes), `log_x`, `log_y`, `range_x`, `range_y`, `calendar`, `category_order`                                                                                          |
-| shape     | `line_shape`, `connect_gaps`, `order`, `barmode`, `histnorm`, `cumulative`, `bins`, `range`, `agg`, `trendline`, `marginal`, `timeframes`, `animation_frame`, `animation_trail`, `drilldown` |
+| shape     | `line_shape`, `connect_gaps`, `order`, `barmode`, `histnorm`, `cumulative`, `bins`, `range`, `agg`, `marginal`, `timeframes`, `drilldown`                                                   |
 | coords    | `geojson`, `feature_id`, `projection`, `center`, `zoom` (geo); `camera` (3D); `theta_range`, `r_range` (polar)                                                                               |
 | streaming | `follow`, `window`, `range_buttons`, `autorange`, `downsample` (`"m4"` \| `"sum"` \| `"ohlc"` \| `"density"` \| `"rebin"` \| `False`; default by mark)                                       |
-| deephaven | `editable`, `decay`, `stale_after`, `latency_from`, `hover_table`, `shared_state`, `state_table`, `legend_stats_scope`, `replay_scrub`                                                       |
+| deephaven | `decay`, `stale_after`, `latency_from`, `hover_table`, `legend_stats_scope`, `replay_scrub`                                                                                                 |
 | figure    | `title`, `link`, `legend`, `legend_stats`, `class_name`, `class_names`, `height`, `width`, `rect`, `coords`                                                                                  |
 | render    | `interactive`, `hover`, `crosshair`, `tooltip`, `last_value_labels`, `antialias`, `max_fps`, `render_on`, `budget`                                                                           |
 | events    | § Events                                                                                                                                                                                     |
@@ -125,7 +125,7 @@ f = (
 
 - `sonar-spec` v1: JSON Schema in `plugins/sonar/src/deephaven/plot/sonar/schema/`, documented, versioned by integer with a `version` field; the client accepts the current and previous major.
 - The contract is the spec plus the `marks`/`keys` table schema (§ Data model). Any producer that emits both renders.
-- Producers: Python (M), JS-only builder (PR 52). Groovy and other languages are out of scope; the contract leaves them possible.
+- Producers: Python. Groovy, other languages, and a JS-only builder are out of scope; the contract leaves them possible.
 
 ### `Figure` methods
 
@@ -139,13 +139,8 @@ f = (
 | M    | `estimate() -> dict`                                              | Rows per layer, bytes to client, groups, levels, downsampling engaged, VRAM                                                                                           |
 | M    | `sample(layer=0, n=20) -> pandas.DataFrame`                       | Drawn rows with resolved group and style                                                                                                                              |
 | A    | `selection(name="default") -> Table`                              | Ticking table of selected source rows                                                                                                                                 |
-| A    | `hover_table() -> Table`                                          | One-row ticking table of the hovered row                                                                                                                              |
 | A    | `view_table() -> Table`                                           | One-row ticking table: visible x/y ranges per pane                                                                                                                    |
 | A    | `drawings -> Table`                                               | `state` filtered to drawing rows                                                                                                                                      |
-| A    | `animate(x_range=None, y_range=None, duration_ms=300)`            | Tweens the view                                                                                                                                                       |
-| A    | `events_table(kinds=None) -> Table`                               | Append table of UI events: `Ts`, `User`, `Kind`, `Pane`, `Layer`, `Group`, `Values`, `X`, `Y`                                                                         |
-| A    | `visible_table() -> Table`                                        | Ticking table of the rows currently drawn (range, visible groups, level)                                                                                              |
-| A    | `visibility -> Table`                                             | `state` filtered to visibility rows                                                                                                                                   |
 
 ```python
 import deephaven.plot.sonar as sn
@@ -190,17 +185,14 @@ detail = sn.line(s.selection(), x="Ts", y="Px", by="Sym")
 - Streaming: `follow=True` tracks the latest data; `window="2h"` keeps a fixed span; user zoom/pan pauses follow until double-click or ⏵. `autorange` ∈ `fit`, `expand`, `progressive`.
 - ⏸ takes a server `snapshot()`; ⏵ releases it and animates the catch-up. `replay_scrub=True` adds a time scrubber that drives a server filter `Ts <= t` (A).
 - Blink and ring sources: removed rows fade over `decay` instead of vanishing. `stale_after="5s"` dims a group whose rows stopped ticking. `latency_from="EventTs"` shows render − event time in the HUD and legend (A).
-- `editable=True` on an `InputTable` source: dragging a mark writes the new value to that row; `on_edit` fires (A).
-- `shared_state=True` makes drawings, selections and visibility one shared `state` table across all sessions of the figure; default is per session. `state_table=` supplies the input table, so state persists wherever that table does (A).
-- `events_table()` receives every UI event as a row; callbacks are sugar over it (A).
 - `legend_stats_scope="visible"` computes stats over the visible range through `view_table()` → server `agg_by` (A).
 - `hover_table=orders` joins one row from `orders` on `by` + x at hover time; nothing extra ships in `marks` (A).
 - `sn.state_timeline(t, x="Ts", y="Host", state="Status")` run-length encodes `state` server-side into rects per run (A).
-- `sn.sparklines(t, values="PxArr", by="Sym", columns=8)` draws a small-multiples grid from vector columns; the same renderer backs a `ui.table` column format (A).
+- `sn.sparklines(t, values="PxArr", by="Sym", columns=8)` draws a small-multiples grid from vector columns (A).
 - `link="name"` syncs axis ranges (by axis name), crosshair and hovered group across figures sharing the name on the page. `link=sn.link("name", axes=["x"], hover=True, selection=False, visibility=False)` chooses what syncs.
 - `sn.annotations(table, kind="Kind", x="X", x2=None, y=None, y2=None, text=None, **style)` maps columns like any chart; literal annotations become rows of a static table.
 - `legend_stats` ∈ `last`, `min`, `max`, `avg`, `sum`, `count`, computed server-side per group. `legend` ∈ `right` (default), `left`, `top`, `bottom`, `inside`, `per_pane`, `False`.
-- `animation_frame="Date"` keeps one frame visible (`animation_trail=n` keeps the previous n) with a scrubber; `timeframes=["1m", "5m", "1h"]` builds one OHLC level per timeframe, picked by zoom or range button.
+- `timeframes=["1m", "5m", "1h"]` builds one OHLC level per timeframe, picked by zoom or range button.
 - `drilldown=["Region", "Country", "City"]` re-filters the source on click and shows a breadcrumb.
 - `sn.pivot(source, rows=["Desk", "Strategy"], columns="Month", values=["Pnl", "Vol"], agg="sum")` builds `agg_by` tables per hierarchy depth plus totals; it ticks with the source. Mapping by `kind`: `bar` x = row key, group = column key, y = value; `heatmap` y = row key, x = column key, color = value; `line` x = column key, group = row key; `treemap`/`sunburst` hierarchy = row keys, size = value. Hierarchical row keys drive `drilldown`; several `values` become panes (`values_as="panes"`) or groups (`"groups"`); `totals=True` adds a `Total` category and group.
 - `sn.from_pivot(pivot_table)` reads a Core+ `PivotTable`'s source, row/column sources and value aggregations and calls `sn.pivot`; the chart reads tables, not the pivot protocol.
@@ -256,7 +248,7 @@ Every styling channel `c` takes the same kwargs, generated from the channel regi
 | A    | Lasso select, multi-brush, colorbar range brushing, legend drag to reorder, bring group to front on hover                                                                   |
 | A    | Drawing tools: trend line, horizontal/vertical line, rect, fib retracement, text; magnet snap; stored in `state`                                                            |
 | A    | Range slider / overview + detail, keyboard pan/zoom, touch pinch/pan                                                                                                        |
-| A    | Spike lines, `hover_data` tables, 3D orbit/dolly, geo pan/zoom, frame scrubber                                                                                              |
+| A    | Spike lines, `hover_data` tables, 3D orbit/dolly, geo pan/zoom, replay scrubber                                                                                             |
 | A    | Accessibility: ARIA roles on chrome, keyboard focus through legend/axes/toolbar, "open as table" as data fallback, high-contrast theme                                      |
 
 ### Events
@@ -272,7 +264,6 @@ Every styling channel `c` takes the same kwargs, generated from the channel regi
 | M    | `on_annotation_click`                         | Annotation                            | annotation row                                                  |
 | A    | `on_draw`, `on_draw_change`, `on_draw_delete` | Drawing tools                         | drawing row                                                     |
 | A    | `on_drilldown`                                | Level change                          | `path`                                                          |
-| A    | `on_frame`                                    | Frame change                          | `frame`                                                         |
 | A    | `on_range_button`                             | Range button                          | `label`                                                         |
 
 - `group` is a dict of `by` column → value. `values` is a dict of channel → value for the row.
@@ -280,34 +271,33 @@ Every styling channel `c` takes the same kwargs, generated from the channel regi
 
 ## Data model
 
-Per figure the server exports one spec and a fixed set of tables. Client connections per figure: one widget message stream, one `marks` subscription, one `keys` subscription, and (A) one `state` input table. Layers, panes, facets, groups, annotations, levels and frames add rows and columns to these tables.
+Per figure the server exports one spec and a fixed set of tables. Client connections per figure: one widget message stream, one `marks` subscription, one `keys` subscription, and (A) one `state` input table. Layers, panes, facets, groups, annotations and levels add rows and columns to these tables.
 
 | Table   | Tier | Columns                                                                                                                                                                                                             |
 | ------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `marks` | M    | `Layer` int (stable id), `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int, typed slots `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category hashes; `Facet` int (A), `Frame` int (A), `Ord` long (A) |
+| `marks` | M    | `Layer` int (stable id), `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int, typed slots `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category hashes; `Facet` int (A), `Ord` long (A)                  |
 | `keys`  | M    | `Kind` int (0 group \| 1 category), `Layer` int, `Axis` string, `Id` long, encoded `Key` string, `Label` string, `Order` long, normalized `B0…` string display columns; stat and `*_map` columns later |
-| `state` | A    | Input table: `Kind` int (selection \| drawing \| view \| visibility), `Session` string, `Name`, `Pane`, `Layer`, `RowId` long, `Points` double[], `Style` string, `XMin`/`XMax`/`YMin`/`YMax` double                |
+| `state` | A    | Input table: `Kind` int (selection \| drawing \| view), `Session` string, `Name`, `Pane`, `Layer`, `RowId` long, `Points` double[], `Style` string, `XMin`/`XMax`/`YMin`/`YMax` double                              |
 
 Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weights), per-pane named axes, layers (mark, channel → slot, style, pane, `x_axis`, `y_axis`, kind: data \| annotation), facets, coords, calendar breakpoints, LOD levels/timeframes, assets, link name, events. PR 1 preserves future feature metadata in JSON `options`; those features become structural fields only when implemented.
 
-- `marks` is the `merge` of every layer's rows, every LOD level, every facet and frame. Annotations are layers of kind `annotation` (marks `rule`, `rect`, `text`, `point`) and live in the same table.
+- `marks` is the `merge` of every layer's rows, every LOD level and every facet. Annotations are layers of kind `annotation` (marks `rule`, `rect`, `text`, `point`) and live in the same table.
 - Slots are typed. A per-figure allocator packs each layer's channels per type from zero, so `n` per type = the largest count any single layer needs, not the sum. A line + point + ohlc figure has one `i64` slot (x) and four `f64` slots.
 - Any channel may be any type: time on y, categories on y, exact int64 counts, all use the same slots.
 - `keys` is the `merge` of group rows (from `select_distinct(by)` per layer joined to stats) and category rows (from `select_distinct(axis_col)`).
-- Level, range and frame choice is one compound `where` on `marks`; changing it swaps the filtered handle under the single subscription.
+- Level and range choice is one compound `where` on `marks`; changing it swaps the filtered handle under the single subscription.
 - `GroupId`, `cat` slots, and `keys.Id` are any long that is unique per value tuple and identical between `marks` and `keys`; the client only joins them. The Python producer uses 64-bit murmur3 over a length-prefixed encoding of the tuple (§ Implementation). The client assigns dense slots on first sight.
 - `RowId` identifies a source row within its layer; the full identity is `(Layer, RowIdHi, RowIdLo)`. Default IDs are engine-assigned monotonic longs stored by `update` without column/position dependencies. They survive modifications and shifts, but remove/add creates a new identity, including sorting that represents moves this way. Supply `row_id="ExistingLong"` when identity must survive such upstream operations or reconstruction; it must remain unique and non-null.
 - `Layer` ids are local to a figure and stable under updates. Composition remaps collisions without mutating its operands. PR 1 re-materializes exports lazily after explicit spec assignment; incremental live spec patches arrive later.
 - Palette index is keyed by group value `Id` across layers: the same `Sym` is one color in every layer. Assignment persists for the figure lifetime and in panel state; new groups take the next free index.
 - All ranges in events, the link bus, `view_table()` and `state` are wall-clock; a figure with a calendar converts at its edge.
-- `i64` slots keep full precision in the shader. `f64` slots render at f32 (M) or double-float (P).
+- `i64` slots keep full precision in the shader. `f64` slots render at f32 after per-frame origin subtraction.
 - Category positions live in a per-axis position buffer; re-sorting rewrites that buffer, data stays put.
 - A group row with no mark rows draws nothing and still appears in the legend.
 - Hover on a row with `Lod > 0` shows the bucket's aggregates (min, max, first, last or the layer's aggregation) and the bucket span.
 - Literal annotations are a `new_table`; table-driven ones are the user's table `update_view`ed into the layer schema.
 - `selection(name)` = `source.where_in(state.where("Kind == SELECTION && Name == name"), "RowId")`.
 - Assets (geometry, images) ship once over the message stream.
-- `events_table()` is a server-side append table fed from the message stream; the client subscribes to nothing extra.
 
 ## Downsampling and levels
 
@@ -337,11 +327,14 @@ Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weight
 - Text: DOM for ≤ 5k labels (A); MSDF atlas with GPU label placement beyond (P).
 - Coordinates (polar, ternary, geo projections, 3D camera, log, percent/indexed) are vertex-shader functions; the CPU computes nothing per vertex.
 - Below `SonarChart.tsx` nothing touches `window`, `document` or CSS: the renderer takes a canvas handle (`HTMLCanvasElement` or `OffscreenCanvas`) and a resolved theme object; `DeltaSource` speaks typed arrays and int64 row ids.
-- P: render worker + `OffscreenCanvas`; one `GPUDevice` and one Flight channel per page across all figures; slab arena with compaction; GPU radix sort for `Ord`; frame budget 8 ms at 4K with degradation order AA → label placement → LOD refinement.
+- P: render worker + `OffscreenCanvas`; one `GPUDevice` and one Flight channel per page across all figures; slab arena with compaction; frame budget 8 ms at 4K with degradation order AA → label placement → LOD refinement.
 
 ## Benchmark
 
 `plugins/sonar/benchmark/` ships in PR 4; every later PR adds or extends a scenario.
+The implemented driver measures the installed widget and real engine transport;
+it owns the server/browser lifecycle. Hardware acceptance and software CI
+regression measurements are explicitly separate.
 
 | Command                                                                                       | Does                                         |
 | --------------------------------------------------------------------------------------------- | -------------------------------------------- |
@@ -351,30 +344,32 @@ Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weight
 
 | Metric            | Source                                    |
 | ----------------- | ----------------------------------------- |
-| `fps`             | `requestAnimationFrame` cadence over 10 s |
+| `fps`             | GPU-completed frames over the measurement window; rAF cadence is separate |
 | `cpu_ms/frame`    | Main-thread time per frame                |
 | `gpu_ms/frame`    | `timestamp-query` when available          |
 | `ingest_rows/s`   | Rows applied to the arena per second      |
 | `ingest_ms/batch` | Delta apply + upload per update           |
-| `first_paint_ms`  | Figure open → first frame with data       |
-| `pick_ms`         | Hover resolve time                        |
-| `vram_mb`         | Allocated `GPUBuffer` + texture bytes     |
+| `first_paint_ms`  | Model construction → completed data frame; figure-open latency is also reported |
+| `pick_ms`         | Null in PR4; hover resolve time once implemented |
+| `vram_mb`         | Owned GPU buffer MiB; textures/swapchain/driver memory are not observable |
 
-- Scenarios: `line_by`, `scatter_1m`, `scatter_density_50m`, `ohlc_stream`, `heatmap_tick`, `append_only`, `churn`, `zoom_lod`, `categories_10k`, `panes_6_linked`, `annotations_10k`, `labels_1m`, `choropleth`, `force_1e5`, `dashboard_50`.
+- Implemented PR4 scenarios: `line_by`, `scatter_1m`, `append_only`, `churn`. Planned additions: `scatter_density_50m`, `ohlc_stream`, `heatmap_tick`, `zoom_lod`, `categories_10k`, `panes_6_linked`, `annotations_10k`, `labels_1m`, `choropleth`, `dashboard_50`.
 - Results write `benchmark/results/<scenario>-<date>.json`; an in-chart HUD toggle shows live `fps`/`cpu`/`gpu`/`vram`.
 - CI runs `scatter_1m` and `line_by --groups 20 --rows 1_000_000` per PR with a 20% regression gate on `cpu_ms/frame` and `ingest_rows/s`.
+- PR4 CI explicitly uses software rendering and 60-second measurement windows; it calibrates when no comparable main-branch baseline exists. The workflow is implemented but not yet executed on GitHub.
+- `--headed` enables native Metal where headless Chromium exposes SwiftShader. `--assert-targets` rejects proxy workloads and software adapters. Startup reads are synchronous with the native API; shorter subscription intervals can amplify full-index scan cost rather than smooth input.
 
 ## Errors
 
 | Code                      | Cause                                                    | Hint                                                                         |
 | ------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `WEBGPU_UNAVAILABLE`      | `navigator.gpu` missing or adapter request fails         | Chrome/Edge 113+, Safari 26+, Firefox 141+; WebGL2 fallback once PR 41 ships |
+| `WEBGPU_UNAVAILABLE`      | `navigator.gpu` missing or adapter request fails         | Chrome/Edge 113+, Safari 26+, Firefox 141+; WebGL2 fallback once PR 39 ships |
 | `UNSUPPORTED_COLUMN_TYPE` | Channel column is an object type with no scalar coercion | Extract a scalar with `update_view`                                          |
 | `AXIS_TYPE_MISMATCH`      | Layers on one axis mix time, numeric, category           | Convert one layer or give it its own axis                                    |
 | `GROUP_HASH_COLLISION`    | Two group or category tuples hash equal                  | Add a `by` column                                                            |
 | `HISTOGRAM_RANGE_EMPTY`   | `range=None` and x has no rows at creation               | Pass `range=`                                                                |
 | `GEOMETRY_KEY_MISSING`    | Row key absent from geometry asset                       | Row skipped; count in legend                                                 |
-| `LAYOUT_TOO_LARGE`        | Force/sankey/beeswarm over 10⁶ items                     | Aggregate first                                                              |
+| `LAYOUT_TOO_LARGE`        | Force/sankey/beeswarm over 10⁴ items                     | Aggregate first                                                              |
 | `VRAM_BUDGET`             | Level 0 or per-group buffers exceed budget               | Server LOD used; warning in legend                                           |
 | `FLIGHT_UNAVAILABLE`      | `DoExchange` blocked                                     | JS API transport used; warning                                               |
 | `DEVICE_LOST`             | GPU device lost                                          | Re-initializes once, then shows the error                                    |
@@ -413,7 +408,7 @@ Python raises `ValueError` for `UNSUPPORTED_COLUMN_TYPE`, `AXIS_TYPE_MISMATCH`, 
 | `.../sonar/spec.py`, `.../sonar/schema/sonar-spec.v1.json`                                                                            | Spec dataclasses ↔ JSON, JSON Schema validation, patch diff                                                                                                           |
 | `.../sonar/figure.py`                                                                                                                 | Immutable `Figure`, `+` `/` `\|` operators, `update_*` selectors, internal pane/layer/axis, events                                                                     |
 | `.../sonar/tables.py`, `.../sonar/sources.py`                                                                                         | `marks`/`keys` builders: typed slot allocator, hashes, i64 split, stats, `*_map` joins, layer merge; source coercion (pandas, arrow, numpy, dict, partitioned, rollup) |
-| `.../sonar/transforms/`                                                                                                               | bin, hexbin, stack, dodge, quantile, density, regression, ecdf, rollup, timeframes, pyramid                                                                            |
+| `.../sonar/transforms/`                                                                                                               | bin, hexbin, stack, dodge, quantile, density, ecdf, rollup, timeframes, pyramid                                                                                        |
 | `.../sonar/calendar.py`                                                                                                               | `XBiz`, breakpoints, sessions                                                                                                                                          |
 | `.../sonar/coords.py`, `assets.py`, `state.py`, `pivot.py`                                                                            | A-tier surfaces; `pivot.py` builds per-depth `agg_by` + totals and adapts Core+ `PivotTable`                                                                           |
 | `.../sonar/communication/`                                                                                                            | `FigureType`, `MessageStream`: `FIGURE`, `SPEC_PATCH`, `EVENT`, `PNG`                                                                                                  |
@@ -423,7 +418,7 @@ Python raises `ValueError` for `UNSUPPORTED_COLUMN_TYPE`, `AXIS_TYPE_MISMATCH`, 
 | `.../js/src/model/SonarModel.ts`                                                                                                      | Spec, groups/categories maps, level selection, link bus, event send; DOM-free                                                                                          |
 | `.../js/src/model/MarkArena.ts`                                                                                                       | Row key → slot, per-group index lists, free list, delta apply; DOM-free                                                                                                |
 | `.../js/src/gpu/Backend.ts`, `gpu/webgpu/`, `gpu/webgl2/` (A)                                                                         | Device, buffers, pipelines, pick pass, WGSL/GLSL                                                                                                                       |
-| `.../js/src/gpu/marks/`, `gpu/coords/`, `gpu/compute/` (P)                                                                            | One module per mark; coordinate functions; M4/density/sort/layout shaders                                                                                              |
+| `.../js/src/gpu/marks/`, `gpu/coords/`, `gpu/compute/` (P)                                                                            | One module per mark; coordinate functions; M4/density shaders                                                                                                          |
 | `.../js/src/overlay/`                                                                                                                 | Axes, legend, tooltip, crosshair, toolbar, context menu, breadcrumb, scrubber (React)                                                                                  |
 | `.../js/src/interaction/`                                                                                                             | Pointer state machine, selection, drawing tools, keyboard, touch                                                                                                       |
 | `.../js/src/theme/SonarTheme.ts`                                                                                                      | `--sn-*` / `--dh-color-chart-*` resolution, palettes, scales, `dh.i18n` formats                                                                                        |
@@ -451,13 +446,13 @@ Code shape (Python):
 - Python minimum is 3.10. Every function, including private helpers, tests and generators, has a concise purpose docstring; an AST test enforces this.
 
 - Hashes: Guava `Hashing.murmur3_128().hashUnencodedChars(encoded).asLong()`. Each tuple value encodes as `<Java-type>:N;` for null or `<Java-type>:V<UTF-16-length>:<String.valueOf(value)>;`; concatenate values, with `""` for the empty tuple. An engine count over distinct `(Id, Key)` pairs rejects null hashes or collisions; repeated tuples are allowed. Shared vectors live in `test/hash_vectors.json`.
-- `i64` split: use Java `Long.rotateRight(v, 32)` and boxed `Long.intValue()` for the high word, and boxed `Long.intValue()` for the low word. Deephaven's parser rejects `>>`, and null-aware casts can change raw bits. Restore JS API null words to `0x80000000` before recombination. Instant/ZonedDateTime use epoch nanos, LocalDate epoch days, LocalTime nanos since midnight; the spec retains the dtype. The shader subtracts a per-frame origin in u32 math before converting to f32. P stores hi/lo f32 for `f64` slots too.
+- `i64` split: use Java `Long.rotateRight(v, 32)` and boxed `Long.intValue()` for the high word, and boxed `Long.intValue()` for the low word. Deephaven's parser rejects `>>`, and null-aware casts can change raw bits. Restore JS API null words to `0x80000000` before recombination. Instant/ZonedDateTime use epoch nanos, LocalDate epoch days, LocalTime nanos since midnight; the spec retains the dtype. The shader subtracts a per-frame origin in u32 math before converting to f32.
 - Slot map keyed by `(Layer, Lod, RowId)`; physical row keys locate transport changes only, never replace semantic identity. Unsafe physical keys (magnitude ≥ 2⁵³) fail explicitly. A filter swap diffs old and new snapshots by semantic identity and cell values, producing only the required dirty ranges.
 - `DeltaSource.start(onUpdate, onError)` delivers typed column-major `snapshot` or `delta` updates and closes idempotently. Deltas remove pre-shift keys, remap surviving physical keys simultaneously, then add/modify post-shift keys. `transport/jsapi/` adapts `SubscriptionTableData` without exposing native API objects to the model.
-- PR 2 live testing found that public JS API updates discard native shift ranges. The accepted MVP workaround reconciles the complete row-key index on every update: O(total subscribed rows), but no unchanged-cell reads or table resends. A native shift-aware transport (PR 47, or an upstream JS API enhancement) must remove this scan before claiming delta-only end-to-end performance. Arena-only benchmarks do not measure this cost.
+- PR 2 live testing found that public JS API updates discard native shift ranges. The accepted MVP workaround reconciles the complete row-key index on every update: O(total subscribed rows), but no unchanged-cell reads or table resends. A native shift-aware transport (PR 43, or an upstream JS API enhancement) must remove this scan before claiming delta-only end-to-end performance. Arena-only benchmarks do not measure this cost.
 - Exported tables live in a figure-owned `LivenessScope`; `Figure.close()` releases this figure's ownership. Composed/imported values retain independent source references. Client disconnect must not close a figure shared with another client.
 - Arena: typed column buffers grown by doubling; active-bit tombstones + free list; exact dirty ranges and affected groups. PR 3 binds GPU buffers and issues `writeBuffer` per contiguous range. P: slabs and compaction at 25% free.
-- Per-group draw index rebuilt only for groups touched by a delta; tail append is O(1). P: GPU radix sort when `Ord` is set.
+- Per-group draw index rebuilt only for groups touched by a delta; tail append is O(1).
 - Per-group buffer: color, symbol, width, dash, opacity, visibility, z, pane, `x_axis`, `y_axis` indexes, scale-mode origin. 64 bytes per group, indexed by the figure-wide palette slot of the group value `Id`. Axis transforms live in a storage buffer indexed by axis id; pane rects in another.
 - Category position buffer per axis; order recomputed from `keys.Order` on tick.
 - Symbol atlas: built-in shapes plus user SVG paths rasterized to SDF on first use.
@@ -468,13 +463,12 @@ Code shape (Python):
 - `to_png`: server sends `PNG` request; the client renders at the requested size into an offscreen texture, `toBlob`, replies. With no connected client, `render.py` runs the headless renderer (`plugins/sonar/headless/`, Chromium with `--enable-unsafe-swiftshader`) against the figure's export tickets.
 - `sn.schema()` and `AGENTS.md` are generated from the chart and channel registries by `tools/gen_charts.py`; `--check` covers them.
 - `state` is one keyed `InputTable` per figure written through the widget message channel.
-- Scale modes `percent`/`indexed`: per-group origin found by binary search over the group index on the CPU per relayout (PR 21); compute shader in PR 49.
-- Layout transforms (treemap, sunburst, force, sankey, beeswarm, dendrogram) run on the client over the `keys`-sized aggregate; CPU up to 10⁴ items, GPU in P.
+- Scale modes `percent`/`indexed`: per-group origin found by binary search over the group index on the CPU per relayout (PR 21); compute shader in PR 45.
+- Layout transforms (treemap, sunburst, force, sankey, beeswarm, dendrogram) run on the client over the `keys`-sized aggregate; CPU up to 10⁴ items.
 - Density raster: 2D bins as a texture; `eq_hist` via a 256-bin histogram per frame on the CPU (A) or GPU (P).
 - Geometry assets triangulate with earcut once; feature id → slot. Projections ported to WGSL; JS copies for tick labels.
 - WebGL2 backend compiles GLSL from the same mark descriptors; storage buffers become textures, vertex pulling via `gl_VertexID`.
 - Flight transport fetches via `shareObject` tickets; Barrage deltas apply in the worker; `DeltaSource` interface unchanged.
-- JS-only figures (PR 52) build `marks`/`keys` with JS API ops (`applyCustomColumns`, `selectDistinct`, `rollup`); the Python path stays canonical.
 - Reuse `DheSafeCallbackWrapper` and the `MessageStream` push pattern from `plugins/tradingview-lightweight`.
 
 ## Stack
@@ -494,7 +488,7 @@ it contains no renderer.
 | 1   | M    | Python foundation                   | Python 3.10+ package, fetch-only registration, spec v1 + generated JSON Schema/TS, recursive composition and `update_*`, `from_spec`, two-table engine pipeline, converters, tests and CI; no renderer yet                              | 2,200 handwritten Python + generated assets/docs |
 | 2   | M    | JS model                            | Model-only plugin, widget bootstrap, typed `DeltaSource` + JS API reconciliation, `SonarModel`, `MarkArena`, dictionary/palette slots, conformance/lifecycle tests and arena benchmarks                                                                                                      | 2,700 handwritten JS/TS + packaging/generated assets/docs |
 | 3   | M    | Renderer core                       | `Backend`, page-level `GPUDevice`, DOM-free renderer, line/point pipelines, DOM axes (time/linear/log/category), `SonarTheme`, `dh.i18n` formats, wheel zoom/pan, errors                                                             | 800    |
-| 4   | M    | Benchmark harness                   | `server.py`, Playwright driver, metrics, HUD, CI gate                                                                                                                                                                                | 500    |
+| 4   | M    | Benchmark harness                   | Real engine/server + installed-widget Playwright driver, metrics/GPU timestamps/HUD, comparable regression gates; dirty-run storage, bulk initialization, circular rolling GPU geometry, one-frame backpressure                                                                                  | ~2,000 added JS/Python lines incl tests; net ~1,900 |
 | 5   | M    | Marks                               | bar (barmode, categories), area, rect/heatmap, ohlc/candlestick, rule; histogram/heatmap transforms; line shapes                                                                                                                     | 800    |
 | 6   | M    | Styling v1                          | Channel registry + generated kwargs, color scales + colorbar, size, opacity, group symbol/width/dash, formula channels, `identity`, Table maps, `update_groups` rules, `update_layers` channel changes, `class_names`, CSS vars docs | 800    |
 | 7   | M    | Pick + hover + legend               | Pick pass, hover modes, crosshair, tooltip templates, `hover_data`, last-value labels, legend toggle/isolate/search/virtualize/stats                                                                                                 | 800    |
@@ -518,31 +512,26 @@ it contains no renderer.
 | 25  | A    | Polar / ternary / arc               | coords, `arc` mark, `pie`, `*_polar`, `scatter_ternary`, `bar_polar`                                                                                                                                                                 | 800    |
 | 26  | A    | Hierarchy                           | `rollup` transform, treemap/sunburst/icicle layouts, `drilldown`, breadcrumb                                                                                                                                                         | 800    |
 | 27  | A    | Pivot charts                        | `sn.pivot` aggregations per depth, totals, `kind` mappings, `from_pivot` adapter, hierarchy sources (`RollupTable`/`TreeTable`)                                                                                                      | 700    |
-| 28  | A    | Selections as tables                | `state` input table, `selection()`, `hover_table()`, `view_table()`, lasso, multi-brush, `sn.when`                                                                                                                                   | 800    |
+| 28  | A    | Selections as tables                | `state` input table, `selection()`, `view_table()`, lasso, multi-brush, `sn.when`                                                                                                                                                    | 700    |
 | 29  | A    | Drawing tools                       | Tools, magnet, drawing rows in `state`, persistence, draw events                                                                                                                                                                     | 800    |
 | 30  | A    | Geo                                 | `geojson=` assets, earcut, projections, `polygon`, `choropleth`, `scatter_geo`, `line_geo`                                                                                                                                           | 800    |
 | 31  | A    | Graphs                              | `link`/`vector` marks, force/sankey/chord/dendrogram layouts (CPU), `sankey`, `network`, `quiver`                                                                                                                                    | 800    |
 | 32  | A    | Rasters                             | `image`, `raster`, `contour` (marching squares), `voronoi`, `imshow`, `image_asset`                                                                                                                                                  | 800    |
 | 33  | A    | 3D                                  | `cartesian3d`, camera, lighting, `scatter_3d`, `line_3d`, `surface`, `mesh`                                                                                                                                                          | 800    |
-| 34  | A    | Frames + animation                  | `animation_frame`, scrubber, autoplay, `animate`, `on_frame`                                                                                                                                                                         | 500    |
-| 35  | A    | Styling v2                          | Per-row symbol/width/dash/stroke/fill/pattern/gradient/z, conditional encoding                                                                                                                                                       | 700    |
-| 36  | A    | Parallel + calendar coords          | `parallel_coordinates`, `parallel_categories`, `calendar_heatmap`, `indicator`                                                                                                                                                       | 600    |
-| 37  | A    | Legend stats + window transforms    | Stats columns, `window`, `cumulative`, `regression`                                                                                                                                                                                  | 400    |
-| 38  | A    | Accessibility                       | ARIA, keyboard navigation, high-contrast, "open as table" everywhere                                                                                                                                                                 | 500    |
-| 39  | A    | Range slider, touch, auto budget    | Overview/detail slider, pinch/pan, keyboard pan/zoom, spike lines, `budget="auto"` degradation                                                                                                                                       | 700    |
-| 40  | A    | SVG export                          | Vector export ≤ 100k marks, print CSS                                                                                                                                                                                                | 500    |
-| 41  | A    | WebGL2 backend                      | GLSL generation, capability table, gallery on WebGL2                                                                                                                                                                                 | 800    |
-| 42  | A    | Deephaven I/O                       | `events_table()`, `visible_table()`, `shared_state`, `state_table=`, visibility in `state`, `editable=True` writes to `InputTable` sources                                                                                           | 800    |
-| 43  | A    | Streaming semantics                 | Pause = `snapshot()` + catch-up, `replay_scrub`, blink `decay`, `stale_after`, `latency_from` HUD/legend, `legend_stats_scope="visible"`                                                                                             | 700    |
-| 44  | A    | Vector columns + sparklines         | `ungroup` sources, `sn.sparklines` grid, `ui.table` sparkline column renderer, `sn.state_timeline` run-length transform, `hover_table=` lazy join                                                                                    | 800    |
-| 45  | P    | Worker split                        | Render worker, `OffscreenCanvas`, message protocol, main thread chrome-only                                                                                                                                                          | 800    |
-| 46  | P    | Double-float + GPU sort             | hi/lo `V` slots, WGSL math, radix sort for `Ord`                                                                                                                                                                                     | 600    |
-| 47  | P    | Flight transport                    | gRPC-web, Flight/Barrage, Arrow decode, shared ticket, fallback                                                                                                                                                                      | 800    |
-| 48  | P    | Arena v2                            | Slabs, compaction, VRAM budget, `shifted`                                                                                                                                                                                            | 600    |
-| 49  | P    | Compute LOD                         | M4 + density shaders, per-frame level choice, `eq_hist` on GPU                                                                                                                                                                       | 600    |
-| 50  | P    | GPU text                            | MSDF atlas, instanced glyphs, label placement shader                                                                                                                                                                                 | 800    |
-| 51  | P    | GPU layouts + volume                | Force 10⁵+, label collision, `volume`/`isosurface`                                                                                                                                                                                   | 800    |
-| 52  | P    | Page-level sharing + JS figures     | One device/Flight channel per page, `dashboard_50`, JS-only figure builder for chart-builder integration                                                                                                                             | 800    |
+| 34  | A    | Styling v2                          | Per-row symbol/width/dash/stroke/fill/pattern/gradient/z, conditional encoding                                                                                                                                                       | 700    |
+| 35  | A    | Calendar coords + indicator         | `calendar_heatmap`, `indicator`                                                                                                                                                                                                      | 400    |
+| 36  | A    | Accessibility                       | ARIA, keyboard navigation, high-contrast, "open as table" everywhere                                                                                                                                                                 | 500    |
+| 37  | A    | Range slider, touch, auto budget    | Overview/detail slider, pinch/pan, keyboard pan/zoom, spike lines, `budget="auto"` degradation                                                                                                                                       | 700    |
+| 38  | A    | SVG export                          | Vector export ≤ 100k marks, print CSS                                                                                                                                                                                                | 500    |
+| 39  | A    | WebGL2 backend                      | GLSL generation, capability table, gallery on WebGL2                                                                                                                                                                                 | 800    |
+| 40  | A    | Streaming semantics                 | Pause = `snapshot()` + catch-up, `replay_scrub`, blink `decay`, `stale_after`, `latency_from` HUD/legend, `legend_stats_scope="visible"`                                                                                             | 700    |
+| 41  | A    | Vector columns + sparklines         | `ungroup` sources, `sn.sparklines` grid, `sn.state_timeline` run-length transform, `hover_table=` lazy join                                                                                                                          | 600    |
+| 42  | P    | Worker split                        | Render worker, `OffscreenCanvas`, message protocol, main thread chrome-only                                                                                                                                                          | 800    |
+| 43  | P    | Flight transport                    | gRPC-web, Flight/Barrage, Arrow decode, shared ticket, fallback                                                                                                                                                                      | 800    |
+| 44  | P    | Arena v2                            | Slabs, compaction, VRAM budget, `shifted`                                                                                                                                                                                            | 600    |
+| 45  | P    | Compute LOD                         | M4 + density shaders, per-frame level choice, `eq_hist` on GPU                                                                                                                                                                      | 600    |
+| 46  | P    | GPU text                            | MSDF atlas, instanced glyphs, label placement shader                                                                                                                                                                                 | 800    |
+| 47  | P    | Page-level sharing                  | One device/Flight channel per page, `dashboard_50`                                                                                                                                                                                   | 400    |
 
 ## Out of scope
 
@@ -551,8 +540,15 @@ it contains no renderer.
 - Non-Deephaven data sources
 - Pixel-identical replication of any library's default styling
 - Smooth tweening of mark positions between ticks
-- Chart Builder UI changes (PR 52 provides the JS entry point only)
+- Chart Builder integration and a JS-only figure builder (the spec contract leaves them possible)
 - Groovy or other non-Python producers (the spec contract leaves them possible)
+- UI event and visibility tables (`events_table()`, `visible_table()`), shared or externally supplied `state` tables, and `editable=True` drag-writes to `InputTable` sources: callbacks and `selection()` cover the use
+- Window, cumulative-sum and regression transforms: compute them with `update_by` on the source table
+- Frame animation (`animation_frame`): data already ticks; `replay_scrub` covers replay
+- Double-float `f64` shader math and GPU sorting for `Ord`: revisit if a precision or ordering case appears
+- GPU force layouts, label collision, `volume` and `isosurface` marks
+- `parallel_coordinates` / `parallel_categories`
+- A `ui.table` sparkline column renderer (belongs in the `ui` plugin)
 
 ## Done when
 
@@ -564,14 +560,17 @@ it contains no renderer.
 - [x] (PR 1) `(a + b) / c` produces one spec with two panes and three layers and reuses the source tables.
 - [x] (PR 2) `MarkArena` applies added/modified/removed and simultaneous shifts; complete 10k-row add/modify/remove batches plus dirty-range output apply under 50 ms each in Jest benchmarks. Physical keys at magnitude 2⁵³ or above fail loudly; semantic int64 ids remain exact.
 - [x] (PR 2) A real sorted ticking source keeps arena slots (future selection handles) stable through modifications, insertion-induced native shifts, and removal. A real filtered-source swap retains unchanged slots and produces zero unchanged channel writes. Selection UI and GPU uploads remain PRs 7/8 and 3.
-- [x] (PR 2) `transport/jsapi/` passes the reusable `DeltaSource` conformance suite, including shift-only updates; the Flight transport (PR 47) must run the same suite. This does not claim that Flight is implemented.
+- [x] (PR 2) `transport/jsapi/` passes the reusable `DeltaSource` conformance suite, including shift-only updates; the Flight transport (PR 43) must run the same suite. This does not claim that Flight is implemented.
 - [ ] (PR 3) 200 groups × 50k points at 60 fps while ticking 10k rows/s; `--sn-grid-color` change recolors next frame; labels use the user's timezone.
-- (PR 3 validation) CSS invalidation and exact-nanosecond timezone formatting pass tests. The available Chromium adapter is SwiftShader, including with hardware requested; 10M/60fps remains unverified. A prior 1M-row software run measured 0.061 fps; the opt-in hardware gate now rejects software adapters before allocating the workload.
+- (PR 3 validation) CSS invalidation and exact-nanosecond timezone formatting pass tests. Headless Chromium exposes SwiftShader even with hardware requested; PR4 found native Metal in headed Chrome. 10M/60fps remains unverified. A prior 1M-row software run measured 0.061 fps; the opt-in hardware gate rejects software adapters before allocating the workload.
 - (PR 3 scope) Actual renderer/browser implementation is about 2,100 production lines, excluding tests; the original 800-line estimate was too low. The installed widget was verified against a real server with line/scatter charts and ticking autorange.
 - [x] (PR 3) Browser without WebGPU shows `WEBGPU_UNAVAILABLE`.
 - [x] (PR 3) Two figures share one `GPUDevice` request (unit tested); real browser rendering and one device-loss recovery pass; the renderer module imports nothing from `window` or `document` (lint rule).
 - [ ] (PR 6) `Sym=AAPL` has the same color in a line layer and an ohlc layer; colors survive a filter swap and a reload.
 - [ ] (PR 4) `line_by --groups 200 --rows 10_000_000 --rate 100_000` reports ≥ 60 fps, `cpu_ms/frame` ≤ 4, `ingest_rows/s` ≥ 100,000 on an M1-class laptop; `scatter_1m` first paint < 500 ms; CI gate fails on 20% regression.
+- [x] (PR 4 implementation) Real two-table benchmarks, completed-frame and optional GPU timestamps, stage/interaction diagnostics, HUD, exact hardware-target guards, and 20% comparison tests are implemented. Browser tests compare repeated circular rolling geometry with fresh-buffer pixels.
+- (PR 4 measured limit) Apple M1 Max (Metal), 1M rows/40 groups/10k rows/s/concurrent zoom: approximately 44-50 completed fps, 4-5 ms GPU, 0.75-0.9 ms CPU frame mean, ~200–370 ms update stalls, ~25-26 s first load. A 250 ms subscription interval fell to ~2.5 fps; the default remains 1000 ms. The user chose to finish PR4 with these targets explicitly unmet rather than move shift-aware/off-thread transport into this PR.
+- (PR 4 startup gate) The exact static 1M-row/single-group native scatter scenario reached ~77 fps during zoom but took 20.4 s to first paint. Its `--assert-targets` run correctly failed the 500 ms threshold; 10M/200-group/100k ticking hardware acceptance is still unverified.
 - [ ] (PR 5) `sn.bar(t, x="Sym", y="Vol", by="Side", barmode="stack")` renders with a categorical axis that reorders when `category_order="value"` and the data ticks; `sn.bar(t, x="Vol", y="Sym")` renders horizontally.
 - [ ] (PR 6) `color_map=` given as a ticking input table recolors groups when a row is added, including a group that first appears afterwards.
 - [ ] (PR 6) ``color="Sym == `SPY` ? `red` : null"`` colors one group red and the rest from the palette; ``f.update_groups("Sym.startsWith(`A`)", color="red")`` recolors matching groups without a `FIGURE` resend.
@@ -604,21 +603,18 @@ it contains no renderer.
 - [ ] (PR 27) `sn.pivot(t, rows=["Desk", "Strategy"], columns="Month", values="Pnl")` renders grouped bars that drill from Desk to Strategy and tick; `kind="heatmap"` renders the same data as a matrix; `from_pivot` on a Core+ pivot matches `sn.pivot` on its source.
 - [ ] (PR 28) `selection()` ticks within one cycle of brush release and feeds a second figure.
 - [ ] (PR 29) A drawn trend line persists across reload and appears in `Figure.drawings`.
-- [ ] (PR 42) Clicks from two sessions appear in `events_table()` with `User`; `shared_state=True` shows one session's drawing in the other; dragging a point on an `InputTable` source updates the row and a downstream `sum_by` ticks.
-- [ ] (PR 43) ⏸ freezes the chart while the source ticks; ⏵ catches up with no missing rows; a blink source fades prints over `decay`; `latency_from` reports under 100 ms on localhost.
-- [ ] (PR 44) `sn.line` on a `group_by` output renders one line per row; `sn.sparklines` with 1,000 rows renders at 60 fps; `state_timeline` ticks as states change; `hover_table=` shows a joined column without widening `marks`.
+- [ ] (PR 40) ⏸ freezes the chart while the source ticks; ⏵ catches up with no missing rows; a blink source fades prints over `decay`; `latency_from` reports under 100 ms on localhost.
+- [ ] (PR 41) `sn.line` on a `group_by` output renders one line per row; `sn.sparklines` with 1,000 rows renders at 60 fps; `state_timeline` ticks as states change; `hover_table=` shows a joined column without widening `marks`.
 - [ ] (PR 30) World choropleth, 250 regions, ticks at 10 Hz; geometry uploads once.
 - [ ] (PR 31) 10⁴-node force graph lays out under 2 s on the CPU.
 - [ ] (PR 33) 1M-point `scatter_3d` orbits at 60 fps.
-- [ ] (PR 35) Per-row symbol/width/stroke/opacity columns render 1M points at 60 fps.
-- [ ] (PR 38) Legend and toolbar operate by keyboard; axe-core reports no critical issues.
-- [ ] (PR 39) With `budget="auto"` and a forced 4 ms budget, the chart drops AA then the pick pass and restores both when load falls.
-- [ ] (PR 41) M gallery passes on WebGL2 with flagged features disabled.
-- [ ] (PR 45) Main thread under 2 ms/frame while ticking 100k rows/s.
-- [ ] (PR 46) A line at y ≈ 10⁹ zoomed to a 10⁻⁵ window renders without jitter.
-- [ ] (PR 47) 10M-row snapshot reaches GPU memory under 3 s on localhost; fallback engages when `DoExchange` is blocked.
-- [ ] (PR 48) 24 h of `churn` holds VRAM within 1.3× live data.
-- [ ] (PR 49) 100M points in VRAM render at 60 fps at any zoom with M4 computed per frame.
-- [ ] (PR 50) 10⁶ labels placed without overlap at 60 fps.
-- [ ] (PR 51) 10⁵-node force graph settles under 2 s on the GPU.
-- [ ] (PR 52) `dashboard_50` holds 60 fps on one device; a figure built from JS alone renders a ticking table.
+- [ ] (PR 34) Per-row symbol/width/stroke/opacity columns render 1M points at 60 fps.
+- [ ] (PR 36) Legend and toolbar operate by keyboard; axe-core reports no critical issues.
+- [ ] (PR 37) With `budget="auto"` and a forced 4 ms budget, the chart drops AA then the pick pass and restores both when load falls.
+- [ ] (PR 39) M gallery passes on WebGL2 with flagged features disabled.
+- [ ] (PR 42) Main thread under 2 ms/frame while ticking 100k rows/s.
+- [ ] (PR 43) 10M-row snapshot reaches GPU memory under 3 s on localhost; fallback engages when `DoExchange` is blocked.
+- [ ] (PR 44) 24 h of `churn` holds VRAM within 1.3× live data.
+- [ ] (PR 45) 100M points in VRAM render at 60 fps at any zoom with M4 computed per frame.
+- [ ] (PR 46) 10⁶ labels placed without overlap at 60 fps.
+- [ ] (PR 47) `dashboard_50` holds 60 fps on one device.
