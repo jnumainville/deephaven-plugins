@@ -2,8 +2,9 @@
 
 Deephaven-native WebGPU plotting. Python constructs versioned figure specifications
 and two ticking transport tables; the JavaScript plugin renders single-pane
-Cartesian **line and scatter** charts from their deltas. Requires Python 3.10
-or newer and a WebGPU-capable browser. Other marks, recursive layouts, generated
+Cartesian **line, scatter, bar, area, rect/heatmap, histogram, OHLC/candlestick
+and rule** charts from their deltas. Requires Python 3.10
+or newer and a WebGPU-capable browser. Further marks, recursive layouts, generated
 LOD, and richer interaction remain later PRs in the [Sonar plan](../../plans/sonar.md).
 
 ```python
@@ -19,8 +20,7 @@ restored = sn.from_spec(figure.spec, figure.tables)
 ## Construction
 
 - Shortcuts: `line`, `scatter`, `bar`, `area`, `ohlc`, `candlestick`,
-  `histogram`, `heatmap`. Histogram binning and other mark-specific transforms
-  arrive with the marks PR; the foundation exports their input channels.
+  `histogram`, `heatmap`. Mark-specific engine transforms tick with their source.
 - Generic: `sn.mark(source, "custom", channels={"x": "Ts", "radius": "Radius"})`.
 - Sources: Deephaven `Table` and `PartitionedTable`, pandas, Arrow, objects
   exposing `to_arrow()` (including Polars), NumPy with `columns=`, dicts of
@@ -44,6 +44,63 @@ restored = sn.from_spec(figure.spec, figure.tables)
 - `close()` is idempotent and releases this figure's exports. Composed and
   restored figures retain their own references. Client disconnect must not
   close a shared figure.
+
+### Marks
+
+```python
+from deephaven import empty_table
+import deephaven.plot.sonar as sn
+
+data = empty_table(200).update(
+    [
+        "X=(double)(ii / 2)",
+        "Y=2.0 + sin(X / 10.0)",
+        "Sym=ii % 2 == 0 ? `A` : `B`",
+        "Category=java.lang.String.valueOf(ii % 10)",
+        "Open=Y",
+        "Close=Y + 0.2",
+        "High=Y + 0.5",
+        "Low=Y - 0.5",
+    ]
+)
+bars = sn.bar(
+    data, "Category", "Y", by="Sym", barmode="relative", category_order="value"
+)
+distribution = sn.histogram(data, "Y", by="Sym", bins=20, range=[0, 4])
+prices = sn.candlestick(data, "X", "Open", "High", "Low", "Close", by="Sym")
+cells = sn.heatmap(data, "Category", "Sym", color="Y", agg="avg")
+```
+
+- Bars support `group`, `overlay`, `stack`, and signed `relative` stacking.
+  A categorical y with numeric x produces horizontal bars. Value-ordered
+  categories rank by descending live source totals. Numeric cell widths are
+  inferred from minimum distinct spacing; category widths use one category.
+- Areas fill to zero or an explicit `y2` channel. Lines/areas support `linear`,
+  `hv`, `vh`, `hvh`, and a Catmull-Rom `spline` with 16 pieces per source segment.
+  Nulls break paths by default; `connect_gaps=True` skips null observations.
+- Histograms use `bins=20` by default, count per `by` group and include the upper
+  range edge in the last bin. `range=[low, high]` stabilizes bin edges;
+  otherwise finite source extrema determine a ticking range and domain changes
+  rebin the data. Constant domains expand by 0.5 on each side.
+  `histnorm` accepts `count`, `probability`, `percent`, `density`, or
+  `probability density`; `cumulative=True` accumulates bins in x order.
+  Only occupied bins are exported. Empty sources require an explicit range.
+  Binning uses doubles; it is not an exact-int64 or temporal histogram.
+- Heatmaps aggregate repeated `(by, x, y)` cells with `agg="sum"` (default),
+  `avg`, `min`, `max`, or `count`. Omit `color` to count observations.
+  The initial continuous color ramp is automatic; configurable scales and
+  colorbars arrive with styling. Sparse cells remain absent, not zero-filled.
+- `sn.mark(data, "rect", channels={"x": ..., "x2": ..., "y": ..., "y2": ...})`
+  uses explicit corners. A `rule` with only x or y spans the other axis;
+  x/y/x2/y2 specify a finite segment.
+- OHLC/candlestick autorange includes all four price channels. Bodies/wicks use
+  host positive/negative colors, overridable with `--sn-positive-color` and
+  `--sn-negative-color`. Doji bodies retain a one-pixel minimum.
+- Stacking/binning/cell aggregation runs in the engine, without Python
+  listeners. Aggregate rows get engine-owned identities; raw bar/area rows retain
+  their source identity. There are still exactly two exported transport tables.
+  Optional preprocessing is built only for marks requesting it; line/scatter
+  allocate no binning/stacking tables or extra coordinate buffers.
 
 ## Transport v1
 
@@ -152,6 +209,8 @@ generated LOD remain later PRs.
   produce explicit errors. Terminal widget errors close its transport resources.
 - [chart/](src/js/src/chart/) owns DOM axes, user formatting, CSS, resize,
   pointer input, and coalesced frame scheduling; idle charts have no frame loop.
+  Background and gridlines sit behind the transparent WebGPU mark canvas;
+  axis borders and labels remain above it.
   At most one frame is in flight; newer input replaces pending work instead of
   building a queue of stale zoom frames.
   Wheel zooms around the cursor (Shift: x only, Alt: y only); drag pans;
@@ -205,6 +264,9 @@ The driver starts and stops its own loopback server (port 10025), opens the
 `scatter_1m` defaults to a static million-row scatter. Rates must be divisible
 by ten. The benchmark engine explicitly uses 100 ms update cycles; it does not
 reconfigure another server.
+`ohlc_stream`, `heatmap_tick`, `histogram_tick`, and `bar_tick` exercise the
+additional marks. For aggregated scenarios, the requested source row rate is
+not the measured number of resulting marks applied by the client.
 
 - `--headed` enables native GPU testing where headless Chromium exposes only
   SwiftShader. Hardware runs reject software adapters. `--software` explicitly
@@ -309,7 +371,8 @@ benchmarks gate complete 10,000-row add/modify/remove batches at 50 ms each,
 including dirty-range output. These measure storage work, not JS API copying,
 row-key reconciliation, network throughput, rendering, or frame rate.
 
-Standalone Playwright tests exercise real WebGPU pixels, grouped ticking lines,
+Standalone Playwright tests exercise real WebGPU pixels, ticking Cartesian marks,
+exact inside/outside geometry checks, horizontal bars, step/spline paths, grouped ticking lines,
 precise integer/time and large-offset double coordinates, unavailable WebGPU,
 zoom/pan/reset, resize, CSS invalidation, device recovery, GPU profiling during
 ticks/zoom, and circular rolling geometry against fresh-buffer reference pixels.

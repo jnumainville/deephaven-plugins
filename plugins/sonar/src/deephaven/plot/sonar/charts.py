@@ -24,7 +24,7 @@ CHARTS = {
         ("x", "open", "high", "low", "close"), "ohlc", "Draw OHLC candlesticks."
     ),
     "histogram": Chart(
-        ("x",), "sum", "Describe a histogram (binning is implemented in PR 5)."
+        ("x",), "sum", "Bin numeric rows per group using engine aggregations."
     ),
     "heatmap": Chart(("x", "y"), "rebin", "Draw a rectilinear color field."),
 }

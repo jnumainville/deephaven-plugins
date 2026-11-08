@@ -12,7 +12,7 @@ from deephaven.table_factory import merge
 from deephaven.update_graph import auto_locking_ctx
 
 from .errors import Json, SonarError
-from .pipeline import Option, allocate_slots, resolve_axis
+from .pipeline import Option, resolve_channels, resolve_axis
 from .sources import Resources, Source
 from .spec import Axis, Layer, Spec, from_dict, to_dict
 from .tables import _align, build_tables, required_schemas, table_schema
@@ -259,7 +259,11 @@ class Figure:
     def _patch_layer(self, layer: Layer, patch: Mapping[str, Option]) -> Layer:
         """Rewire source channels or patch metadata on one immutable layer."""
         binding = self._bindings[layer.id]
-        columns = {name: c.column for name, c in layer.channels.items()}
+        columns = {
+            name: c.column
+            for name, c in layer.channels.items()
+            if not isinstance(binding, Source) or c.column in binding.table.definition
+        }
         options = dict(layer.options)
         for name, value in patch.items():
             is_column = isinstance(value, str) and (
@@ -291,7 +295,7 @@ class Figure:
             else:
                 options[name] = value
         channels = (
-            allocate_slots(columns, binding)
+            resolve_channels(binding, layer.mark, columns, options).layer.channels
             if isinstance(binding, Source)
             else layer.channels
         )

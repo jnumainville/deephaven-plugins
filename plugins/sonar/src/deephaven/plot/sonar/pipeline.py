@@ -9,6 +9,7 @@ from typing import Literal, cast
 from .errors import Json, SonarError
 from .sources import Source
 from .spec import Axis, Channel, Layer, Layout, Pane, Spec
+from .mark_transforms import extra_channels, validate_mark
 
 NUMERIC = {
     "byte",
@@ -118,6 +119,13 @@ def resolve_channels(
             "INVALID_MARK", "Marks require a kind and at least one channel"
         )
     resolved = allocate_slots(channels, source)
+    validate_mark(
+        source,
+        kind,
+        resolved,
+        {key: value for key, value in options.items() if not isinstance(value, Axis)},
+    )
+    resolved = extra_channels(source, kind, resolved)
     axes: dict[str, Axis] = {}
     names: dict[str, str] = {}
     for channel in ("x", "y"):

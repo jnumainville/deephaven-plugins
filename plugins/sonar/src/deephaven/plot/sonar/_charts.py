@@ -262,7 +262,7 @@ def histogram(
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     **options: Option,
 ) -> Figure:
-    """Describe a histogram (binning is implemented in PR 5).
+    """Bin numeric rows per group using engine aggregations.
 
     Args:
         table: Deephaven or convertible tabular source.

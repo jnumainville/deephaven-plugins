@@ -347,7 +347,7 @@ regression measurements are explicitly separate.
 | `pick_ms`         | Null in PR4; hover resolve time once implemented |
 | `vram_mb`         | Owned GPU buffer MiB; textures/swapchain/driver memory are not observable |
 
-- Implemented PR4 scenarios: `line_by`, `scatter_1m`, `append_only`, `churn`. Planned additions: `scatter_density_50m`, `ohlc_stream`, `heatmap_tick`, `zoom_lod`, `categories_10k`, `panes_6_linked`, `annotations_10k`, `labels_1m`, `choropleth`, `dashboard_50`.
+- Implemented scenarios: PR4 `line_by`, `scatter_1m`, `append_only`, `churn`; PR5 `ohlc_stream`, `heatmap_tick`, `histogram_tick`, `bar_tick`. The requested source rate is reported separately from measured aggregated mark ingestion; these row rates are not interchangeable. Planned additions: `scatter_density_50m`, `zoom_lod`, `categories_10k`, `panes_6_linked`, `annotations_10k`, `labels_1m`, `choropleth`, `dashboard_50`.
 - Results write `benchmark/results/<scenario>-<date>.json`; an in-chart HUD toggle shows live `fps`/`cpu`/`gpu`/`vram`.
 - CI runs `scatter_1m` and `line_by --groups 20 --rows 1_000_000` per PR with a 20% regression gate on `cpu_ms/frame` and `ingest_rows/s`.
 - PR4 CI explicitly uses software rendering and 60-second measurement windows; it calibrates when no comparable main-branch baseline exists. The workflow is implemented but not yet executed on GitHub.
@@ -578,6 +578,7 @@ it contains no renderer.
 - [ ] (PR 6) ``color="Sym == `SPY` ? `red` : null"`` colors one group red and the rest from the palette; ``f.update_groups("Sym.startsWith(`A`)", color="red")`` recolors matching groups without a `FIGURE` resend.
 - [ ] (PR 6) `f.update_layers(color="Side")` on a figure without a color channel re-exports tables once and renders the new channel.
 - [ ] (PR 5) Every M shortcut renders in the gallery; histogram and heatmap tick with the source.
+- (PR 5 implementation) All eight M shortcuts plus generic rect/rule render in the real-WebGPU fixture suite, including exact pixel checks, horizontal bars, step/spline paths, and ticking updates. Live engine tests cover category reordering, signed stacking, histogram bin changes, and fractional heatmap averages. Gallery integration remains PR15. Small installed-widget smoke runs cover `ohlc_stream`, `heatmap_tick`, `histogram_tick`, and `bar_tick`; these software-GPU checks are functional evidence, not new hardware performance claims.
 - [ ] (PR 6) `color="Pnl"` continuous + `size="Qty"` + `symbol_map=` renders with a colorbar; `class_names={"tooltip": …}` applies.
 - [ ] (PR 7) Hover at 1M points resolves under 1 ms; `x_unified` lists every visible group; 500-group legend searches and virtualizes; `legend_stats=["last"]` ticks.
 - [ ] (PR 8) Axis drag zooms one axis; box select dims and delivers `on_select`; PNG downloads; zoom survives a dashboard reload.

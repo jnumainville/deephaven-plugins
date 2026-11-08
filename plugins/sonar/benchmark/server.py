@@ -18,7 +18,16 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario",
-        choices=["line_by", "scatter_1m", "append_only", "churn"],
+        choices=[
+            "line_by",
+            "scatter_1m",
+            "append_only",
+            "churn",
+            "ohlc_stream",
+            "heatmap_tick",
+            "histogram_tick",
+            "bar_tick",
+        ],
         default="line_by",
     )
     parser.add_argument("--rows", type=int, default=1_000_000)
@@ -65,6 +74,44 @@ def build_figure(args: argparse.Namespace) -> Figure:
             "Y = Trace * 3.0 + sin(X * (1.0 + Trace * 0.025)) + 0.15 * sin(X * 17.0)",
         ]
     )
+    if args.scenario == "ohlc_stream":
+        source = source.update(
+            [
+                "Open=Y",
+                "Close=Y + 0.2 * sin(X * 11.0)",
+                "High=Math.max(Open, Close) + 0.3",
+                "Low=Math.min(Open, Close) - 0.3",
+            ]
+        )
+        return sn.candlestick(
+            source,
+            x="X",
+            open="Open",
+            high="High",
+            low="Low",
+            close="Close",
+            by="Trace",
+            row_id="RowId",
+        )
+    if args.scenario == "heatmap_tick":
+        source = source.update(
+            [
+                "CellX=(double)(RowId % 100)",
+                "CellY=(double)((RowId / 100) % 100)",
+            ]
+        )
+        return sn.heatmap(source, x="CellX", y="CellY", color="Y", agg="avg")
+    if args.scenario == "histogram_tick":
+        return sn.histogram(
+            source, x="Y", by="Trace", bins=100, range=[-2, args.groups * 3.0 + 2]
+        )
+    if args.scenario == "bar_tick":
+        source = source.update(
+            f"Category=java.lang.String.valueOf((RowId / {args.groups}) % 20)"
+        )
+        return sn.bar(
+            source, x="Category", y="Y", by="Trace", barmode="relative", row_id="RowId"
+        )
     constructor = sn.scatter if args.scenario == "scatter_1m" else sn.line
     return constructor(source, x="X", y="Y", by="Trace", row_id="RowId")
 

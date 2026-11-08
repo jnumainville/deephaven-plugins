@@ -86,10 +86,12 @@ export class GroupGeometry {
   }
 
   /** Draw at most two contiguous spans, preserving source order across wraparound. */
-  draw(pass: GPURenderPassEncoder): void {
+  draw(pass: GPURenderPassEncoder, primitives = 1): void {
     const first = Math.min(this.count, this.capacity - this.start);
-    if (first > 0) pass.draw(4, first, 0, this.start);
-    if (first < this.count) pass.draw(4, this.count - first, 0, 0);
+    if (first > 0) pass.draw(4, first * primitives, 0, this.start * primitives);
+    if (first < this.count) {
+      pass.draw(4, (this.count - first) * primitives, 0, 0);
+    }
   }
 
   /** Release only this group's buffer. */

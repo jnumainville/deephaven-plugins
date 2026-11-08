@@ -15,7 +15,48 @@ export interface ChartChrome {
   readonly theme: SonarTheme;
 }
 
-/** Render bounded DOM labels/grid chrome above the WebGPU mark canvas. */
+/** Draw gridlines beneath the transparent mark canvas, once per dimension. */
+export function Grid({
+  axes,
+  viewport,
+  width,
+  height,
+  theme,
+}: ChartChrome): JSX.Element {
+  const primary = new Set<string>();
+  return (
+    <svg
+      className="sonar-grid"
+      width={width}
+      height={height}
+      aria-hidden="true"
+    >
+      {axes.flatMap(axis => {
+        if (primary.has(axis.dimension)) return [];
+        primary.add(axis.dimension);
+        const horizontal = axis.dimension === 'x';
+        return axis.ticks.map(tick => {
+          const x = viewport.x + tick.position * viewport.width;
+          const y = viewport.y + (1 - tick.position) * viewport.height;
+          return (
+            <line
+              key={`${axis.id}/${tick.position}`}
+              data-testid="sonar-grid-line"
+              x1={horizontal ? x : viewport.x}
+              x2={horizontal ? x : viewport.x + viewport.width}
+              y1={horizontal ? viewport.y : y}
+              y2={horizontal ? viewport.y + viewport.height : y}
+              stroke={theme.grid}
+              strokeOpacity={0.55}
+            />
+          );
+        });
+      })}
+    </svg>
+  );
+}
+
+/** Render bounded axis borders and labels above the WebGPU mark canvas. */
 export default function Axes({
   axes,
   viewport,
@@ -29,7 +70,6 @@ export default function Axes({
   height: number;
   theme: SonarTheme;
 }): JSX.Element {
-  const primary = new Set<string>();
   return (
     <svg
       className="sonar-axes"
@@ -51,8 +91,6 @@ export default function Axes({
         const { ticks } = axis;
         let anchor: 'middle' | 'end' | 'start' = 'middle';
         if (!horizontal) anchor = axis.side === 'left' ? 'end' : 'start';
-        const grid = !primary.has(axis.dimension);
-        primary.add(axis.dimension);
         return (
           <g key={axis.id} data-testid={`axis-${axis.id}`}>
             <line
@@ -71,17 +109,6 @@ export default function Axes({
                 : viewport.y + (1 - tick.position) * viewport.height;
               return (
                 <g key={tick.position}>
-                  {grid && (
-                    <line
-                      data-testid="sonar-grid-line"
-                      x1={horizontal ? x : viewport.x}
-                      x2={horizontal ? x : viewport.x + viewport.width}
-                      y1={horizontal ? viewport.y : y}
-                      y2={horizontal ? viewport.y + viewport.height : y}
-                      stroke={theme.grid}
-                      strokeOpacity={0.55}
-                    />
-                  )}
                   <text
                     x={horizontal ? x : x + outward * 8}
                     y={horizontal ? y + outward * 18 : y}

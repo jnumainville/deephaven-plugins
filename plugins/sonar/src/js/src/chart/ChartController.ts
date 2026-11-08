@@ -214,7 +214,11 @@ export class ChartController {
       const height = Math.max(1, Math.round(this.height * ratio));
       if (this.canvas.width !== width) this.canvas.width = width;
       if (this.canvas.height !== height) this.canvas.height = height;
-      this.renderer.draw(this.width, this.height, ratio, this.theme);
+      // The DOM owns background/grid; only marks belong in this canvas.
+      this.renderer.draw(this.width, this.height, ratio, {
+        ...this.theme,
+        background: [0, 0, 0, 0],
+      });
       const axes = this.renderer.chartAxes().map(axis => ({
         ...axis,
         ticks: axisTicks(axis, this.format),

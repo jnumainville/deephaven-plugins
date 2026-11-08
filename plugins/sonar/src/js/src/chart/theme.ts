@@ -84,6 +84,12 @@ export function resolveTheme(element: HTMLElement): SonarTheme {
     ),
     lineWidth: positive('--sn-line-width', 1.5),
     pointRadius: positive('--sn-point-radius', 3),
+    positive: color(
+      property('--sn-positive-color', '--dh-color-positive', '#007a4d')
+    ),
+    negative: color(
+      property('--sn-negative-color', '--dh-color-negative', '#b81f24')
+    ),
     font:
       styles.getPropertyValue('--sn-font').trim() ||
       `12px ${

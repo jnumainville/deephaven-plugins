@@ -47,6 +47,12 @@
             "slot": "F0",
             "type": "f64",
             "dtype": "double"
+          },
+          "y2": {
+            "column": "__sn_mark_y2",
+            "slot": "F1",
+            "type": "f64",
+            "dtype": "double"
           }
         },
         "by": [
@@ -76,7 +82,8 @@
       "RowIdLo": "int",
       "I0Hi": "int",
       "I0Lo": "int",
-      "F0": "double"
+      "F0": "double",
+      "F1": "double"
     },
     "keys": {
       "Kind": "int",

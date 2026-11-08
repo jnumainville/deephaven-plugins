@@ -54,3 +54,22 @@ class BenchmarkTest(unittest.TestCase):
             args = parse_args()
             self.assertEqual(args.rate, 10000)
             self.assertEqual(args.groups, 20)
+
+    def test_mark_scenarios(self):
+        """Build every new benchmark through the actual engine transform path."""
+        for scenario, mark in (
+            ("ohlc_stream", "candlestick"),
+            ("heatmap_tick", "heatmap"),
+            ("histogram_tick", "histogram"),
+            ("bar_tick", "bar"),
+        ):
+            with self.subTest(scenario=scenario):
+                figure = build_figure(
+                    argparse.Namespace(scenario=scenario, rows=200, groups=4, rate=0)
+                )
+                try:
+                    self.assertEqual(mark, figure.spec["layers"][0]["mark"])
+                    self.assertGreater(figure.tables["marks"].size, 0)
+                    self.assertEqual({"marks", "keys"}, set(figure.tables))
+                finally:
+                    figure.close()

@@ -1,14 +1,16 @@
 import { getOrThrow } from '@deephaven/utils';
 import type { KeyIndex } from '../model/KeyIndex';
 import type { MarkArena } from '../model/MarkArena';
-import type { Axis, Channel, Layer, Spec } from '../spec/sonar-spec';
-import { BoundsIndex, type Extent } from './BoundsIndex';
+import type { Axis, Layer, Spec } from '../spec/sonar-spec';
+import type { Extent } from './BoundsIndex';
 import {
   axisType,
   makeScale,
   navigateScale,
   type AxisScale,
 } from './AxisScale';
+import { MarkSpacing, connectedSlots, positionChannels } from './MarkChannels';
+import { rendererAxes, type AxisState } from './RendererAxes';
 import type {
   Backend,
   Coordinates,
@@ -28,20 +30,9 @@ export interface ChartAxis {
   readonly options: Axis['options'];
 }
 
-interface AxisState {
-  readonly definition: Axis;
-  readonly dimension: 'x' | 'y';
-  readonly channel: Channel;
-  readonly layers: { layer: number; channel: Channel; bounds: BoundsIndex }[];
-  positions: ReadonlyMap<bigint, number>;
-  labels: readonly string[];
-  automatic: AxisScale;
-  manual?: AxisScale;
-}
-
 /** Coordinate model and incremental draw orchestration, usable without DOM or GPU. */
 export class SonarRenderer {
-  private readonly axes = new Map<string, AxisState>();
+  private readonly axes: Map<string, AxisState>;
 
   private readonly groups = new Map<string, DrawGroup>();
 
@@ -50,6 +41,8 @@ export class SonarRenderer {
   private initial = true;
 
   private keyRevision = -1;
+
+  private readonly spacing = new MarkSpacing();
 
   /** Validate only today's render capabilities; preserve the unrestricted wire grammar. */
   constructor(
@@ -68,58 +61,7 @@ export class SonarRenderer {
       throw new Error(`UNSUPPORTED_COORDINATES: ${pane.coords}`);
     }
     this.layers = new Map(spec.layers.map(layer => [layer.id, layer]));
-    for (const layer of spec.layers) {
-      if (layer.mark !== 'line' && layer.mark !== 'scatter') {
-        throw new Error(
-          `UNSUPPORTED_MARK: ${layer.mark}; PR 3 renders line and scatter`
-        );
-      }
-      for (const dimension of ['x', 'y'] as const) {
-        const channel = layer.channels[dimension];
-        if (channel === undefined) {
-          throw new Error(`MISSING_CHANNEL: ${dimension}`);
-        }
-        const id = dimension === 'x' ? layer.x_axis : layer.y_axis;
-        const definition = getOrThrow(new Map(Object.entries(pane.axes)), id);
-        if (
-          (axisType(definition, channel) === 'category') !==
-          (channel.type === 'cat')
-        ) {
-          throw new Error(
-            `AXIS_TYPE_MISMATCH: ${id} needs a compatible category channel`
-          );
-        }
-        const existing = this.axes.get(id);
-        if (
-          existing !== undefined &&
-          (existing.dimension !== dimension ||
-            axisType(existing.definition, existing.channel) !==
-              axisType(definition, channel))
-        ) {
-          throw new Error(`AXIS_TYPE_MISMATCH: ${id}`);
-        }
-        const state: AxisState = existing ?? {
-          definition,
-          dimension,
-          channel,
-          layers: [],
-          positions: new Map(),
-          labels: [],
-          automatic: makeScale(definition, channel),
-        };
-        state.layers.push({
-          layer: layer.id,
-          channel,
-          bounds: new BoundsIndex(
-            arena,
-            layer.id,
-            channel,
-            definition.type === 'log'
-          ),
-        });
-        this.axes.set(id, state);
-      }
-    }
+    this.axes = rendererAxes(spec, arena);
   }
 
   /** Consume coalesced model changes once, preserving untouched GPU payloads and indices. */
@@ -172,15 +114,68 @@ export class SonarRenderer {
     }
     const coordinates = new Map<number, Coordinates>();
     for (const layer of this.layers.values()) {
+      const positional = positionChannels(layer);
+      const x = positional.x ?? positional.y;
+      const y = positional.y ?? positional.x;
+      if (x === undefined || y === undefined) {
+        throw new Error('MISSING_CHANNEL: rule');
+      }
+      const horizontal =
+        (layer.mark === 'bar' && y.type === 'cat') ||
+        (layer.mark === 'rule' && positional.x === undefined);
+      const spacing = this.spacing.forLayer(this.arena, layer, changes);
       coordinates.set(layer.id, {
-        x: layer.channels.x,
-        y: layer.channels.y,
+        x,
+        y,
+        extra: layer.channels,
+        horizontal,
+        cellWidth: spacing[0],
+        cellHeight: spacing[1],
         xCategories: getOrThrow(this.axes, layer.x_axis).positions,
         yCategories: getOrThrow(this.axes, layer.y_axis).positions,
       });
     }
+    for (const [id, axis] of this.axes) {
+      if (
+        axis.automatic.type === 'category' ||
+        axis.automatic.type === 'log' ||
+        axis.definition.options.range !== undefined
+      ) {
+        continue;
+      }
+      let padding = 0;
+      for (const layer of this.layers.values()) {
+        const coordinate = getOrThrow(coordinates, layer.id);
+        if (
+          layer.x_axis === id &&
+          ['bar', 'heatmap', 'ohlc', 'candlestick'].includes(layer.mark) &&
+          coordinate.horizontal !== true
+        ) {
+          padding = Math.max(padding, (coordinate.cellWidth ?? 1) * 0.5);
+        }
+        if (
+          layer.y_axis === id &&
+          (layer.mark === 'heatmap' ||
+            (layer.mark === 'bar' && coordinate.horizontal === true))
+        ) {
+          padding = Math.max(padding, (coordinate.cellHeight ?? 1) * 0.5);
+        }
+      }
+      axis.automatic = {
+        ...axis.automatic,
+        min: axis.automatic.min - padding,
+        max: axis.automatic.max + padding,
+      };
+    }
     const changed: DrawGroup[] = [];
-    for (const id of changes.groups) {
+    const groupChanges = new Set(changes.groups);
+    if (changes.columns.size > 0) {
+      for (const id of this.arena.groupIds()) {
+        const layer = this.layers.get(Number(id.split('/')[0]));
+        if (layer?.options.connect_gaps === true) groupChanges.add(id);
+      }
+    }
+    for (const id of groupChanges) {
       const [layerText, levelText, groupText] = id.split('/');
       if (levelText !== '0') continue;
       const layer = Number(layerText);
@@ -189,9 +184,22 @@ export class SonarRenderer {
       const description: DrawGroup = {
         id,
         layer,
-        point: value.mark === 'scatter',
+        point: !['line', 'area'].includes(value.mark),
+        mark: value.mark,
+        shape:
+          typeof value.options.line_shape === 'string'
+            ? value.options.line_shape
+            : 'linear',
+        mode:
+          typeof value.options.barmode === 'string'
+            ? value.options.barmode
+            : 'group',
         palette: this.keys.paletteSlot(group) ?? 0,
-        slots: this.arena.groupSlots(layer, group),
+        slots: connectedSlots(
+          this.arena,
+          value,
+          this.arena.groupSlots(layer, group)
+        ),
       };
       this.groups.set(id, description);
       changed.push(description);

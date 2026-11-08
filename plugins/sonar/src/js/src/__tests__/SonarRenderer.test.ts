@@ -135,7 +135,7 @@ it('rejects future marks/layouts explicitly instead of drawing a misleading part
   expect(
     () =>
       new SonarRenderer(
-        { ...value, layers: [{ ...value.layers[0], mark: 'bar' }] },
+        { ...value, layers: [{ ...value.layers[0], mark: 'mesh' }] },
         arena,
         index,
         backend

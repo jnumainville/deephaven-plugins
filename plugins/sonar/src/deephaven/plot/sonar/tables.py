@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from typing import cast
 
 import jpy
+from deephaven import agg
+from deephaven.updateby import cum_sum
 from deephaven.table import Table
 from deephaven.table_factory import merge
 from deephaven.update_graph import auto_locking_ctx
@@ -14,6 +16,7 @@ from deephaven.update_graph import auto_locking_ctx
 from . import formulas as f
 from .sources import Source
 from .spec import Layer, Spec
+from .mark_transforms import prepare_table
 
 MARK_BASE = {
     "Layer": "int",
@@ -79,13 +82,22 @@ def _align(table: Table, schema: Mapping[str, str]) -> Table:
 
 
 def _keys(
-    table: Table, columns: tuple[tuple[str, str], ...], layer: int, axis: str, kind: int
+    table: Table,
+    columns: tuple[tuple[str, str], ...],
+    layer: int,
+    axis: str,
+    kind: int,
+    ranked: bool = False,
 ) -> Table:
     """Build a ticking group or category dictionary with stable encoded keys."""
     distinct = (
-        table.select_distinct([name for name, _ in columns])
-        if columns
-        else table.head(1)
+        table
+        if ranked
+        else (
+            table.select_distinct([name for name, _ in columns])
+            if columns
+            else table.head(1)
+        )
     )
     key = f.tuple_key(columns)
     labels = [f"java.lang.String.valueOf({name})" for name, _ in columns]
@@ -99,7 +111,11 @@ def _keys(
         else []
     )
     __sn_order = jpy.get_type("java.util.concurrent.atomic.AtomicLong")()
-    distinct = distinct.update("Order=__sn_order.getAndIncrement()")
+    distinct = (
+        distinct.update_view("Order=1L").update_by(cum_sum("Order"))
+        if ranked
+        else distinct.update("Order=__sn_order.getAndIncrement()")
+    )
     return cast(
         Table,
         distinct.view(
@@ -132,7 +148,7 @@ def _prepare(layer: Layer, source: Source) -> Prepared:
         f"{channel_names[name]}={f.column(channel.column)}"
         for name, channel in layer.channels.items()
     ]
-    table = source.table.view(expressions)
+    table = prepare_table(source, layer).view(expressions)
     keys = [_keys(table, by, layer.id, "", 0)]
     table = table.update_view(f"{prefix}group={f.hash64(f.tuple_key(by))}")
     categories = []
@@ -140,7 +156,25 @@ def _prepare(layer: Layer, source: Source) -> Prepared:
         col = channel_names[name]
         if channel.type == "cat":
             axis = {"x": layer.x_axis, "y": layer.y_axis}.get(name, f"@{name}")
-            keys.append(_keys(table, ((col, channel.dtype),), layer.id, axis, 1))
+            ranked = (
+                layer.mark == "bar"
+                and name in ("x", "y")
+                and (layer.options.get("category_order") == "value")
+            )
+            dictionary = table
+            if ranked:
+                amount = prefix + "amount"
+                value = layer.channels["y" if name == "x" else "x"].column
+                dictionary = (
+                    source.table.agg_by(
+                        agg.sum_(f"{amount}={value}"), by=channel.column
+                    )
+                    .sort_descending(amount)
+                    .view([f"{col}={f.column(channel.column)}", amount])
+                )
+            keys.append(
+                _keys(dictionary, ((col, channel.dtype),), layer.id, axis, 1, ranked)
+            )
             table = table.update_view(
                 f"{channel.slot}={f.hash64(f.tuple_key(((col, channel.dtype),)))}"
             )

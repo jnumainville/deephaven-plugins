@@ -6,7 +6,7 @@ import type { SonarModel } from '../model/SonarModel';
 import { ChartController } from './ChartController';
 import type { ChartChrome } from './Axes';
 import { tickFormatter } from './ticks';
-import Axes from './Axes';
+import Axes, { Grid } from './Axes';
 import styles from './SonarChart.css?inline';
 import BenchmarkHud from './BenchmarkHud';
 
@@ -78,9 +78,28 @@ export default function SonarChart({
       className="sonar-chart"
       data-testid="sonar-chart"
       aria-label="Sonar chart"
+      style={
+        chrome === undefined
+          ? undefined
+          : {
+              backgroundColor: `rgba(${chrome.theme.background
+                .slice(0, 3)
+                .map(value => value * 255)
+                .join(',')},${chrome.theme.background[3]})`,
+            }
+      }
     >
       <style>{styles}</style>
       <BenchmarkHud container={container} monitor={model.performance} />
+      {chrome !== undefined && error === undefined && (
+        <Grid
+          axes={chrome.axes}
+          viewport={chrome.viewport}
+          width={chrome.width}
+          height={chrome.height}
+          theme={chrome.theme}
+        />
+      )}
       <canvas
         ref={canvas}
         data-testid="sonar-canvas"

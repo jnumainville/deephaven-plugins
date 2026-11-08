@@ -22,7 +22,7 @@
             "options": {}
           },
           "y": {
-            "type": "auto",
+            "type": "linear",
             "side": null,
             "options": {}
           }
@@ -38,9 +38,27 @@
         "channels": {
           "x": {
             "column": "X",
-            "slot": "I0",
-            "type": "i64",
-            "dtype": "long"
+            "slot": "F0",
+            "type": "f64",
+            "dtype": "double"
+          },
+          "y": {
+            "column": "__sn_mark_y",
+            "slot": "F1",
+            "type": "f64",
+            "dtype": "double"
+          },
+          "x2": {
+            "column": "__sn_mark_x2",
+            "slot": "F2",
+            "type": "f64",
+            "dtype": "double"
+          },
+          "y2": {
+            "column": "__sn_mark_y2",
+            "slot": "F3",
+            "type": "f64",
+            "dtype": "double"
           }
         },
         "by": [
@@ -68,8 +86,10 @@
       "Lod": "int",
       "RowIdHi": "int",
       "RowIdLo": "int",
-      "I0Hi": "int",
-      "I0Lo": "int"
+      "F0": "double",
+      "F1": "double",
+      "F2": "double",
+      "F3": "double"
     },
     "keys": {
       "Kind": "int",

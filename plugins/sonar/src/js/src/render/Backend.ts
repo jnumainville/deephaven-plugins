@@ -13,6 +13,8 @@ export interface SonarTheme {
   readonly lineWidth: number;
   readonly pointRadius: number;
   readonly font: string;
+  readonly positive?: Color;
+  readonly negative?: Color;
 }
 
 /** A source-ordered group of lines or points using stable arena slot addresses. */
@@ -22,6 +24,9 @@ export interface DrawGroup {
   readonly point: boolean;
   readonly palette: number;
   readonly slots: readonly number[];
+  readonly mark?: string;
+  readonly shape?: string;
+  readonly mode?: string;
 }
 
 /** One layer's coordinate bindings; category ids have already been positioned. */
@@ -30,6 +35,10 @@ export interface Coordinates {
   readonly y: Channel;
   readonly xCategories: ReadonlyMap<bigint, number>;
   readonly yCategories: ReadonlyMap<bigint, number>;
+  readonly extra?: Readonly<Record<string, Channel>>;
+  readonly cellWidth?: number;
+  readonly cellHeight?: number;
+  readonly horizontal?: boolean;
 }
 
 /** Layout is expressed in physical pixels so a worker can render without DOM. */
