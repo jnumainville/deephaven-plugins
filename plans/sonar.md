@@ -138,9 +138,7 @@ f = (
 | M    | `validate() -> list[SonarWarning]`                                | Chart lints (§ Warnings)                                                                                                                                              |
 | M    | `estimate() -> dict`                                              | Rows per layer, bytes to client, groups, levels, downsampling engaged, VRAM                                                                                           |
 | M    | `sample(layer=0, n=20) -> pandas.DataFrame`                       | Drawn rows with resolved group and style                                                                                                                              |
-| A    | `selection(name="default") -> Table`                              | Ticking table of selected source rows                                                                                                                                 |
-| A    | `view_table() -> Table`                                           | One-row ticking table: visible x/y ranges per pane                                                                                                                    |
-| A    | `drawings -> Table`                                               | `state` filtered to drawing rows                                                                                                                                      |
+| A    | `drawings -> Table`                                               | Drawing rows from `state` for the calling session                                                                                                                      |
 
 ```python
 import deephaven.plot.sonar as sn
@@ -170,10 +168,6 @@ trades = sn.line(trades_t, x="Ts", y="Px", by="Sym", link="desk-1")  # zooms wit
 spec = f.spec
 spec["panes"][0]["axes"]["y"]["log"] = True
 f2 = sn.from_spec(spec, f.tables)
-
-# Selection as a table (A)
-s = sn.scatter(trades_t, x="Px", y="Qty", by="Sym")
-detail = sn.line(s.selection(), x="Ts", y="Px", by="Sym")
 ```
 
 - `by` and a categorical `color`/`symbol`/`line_dash` channel partition a chart into groups. Group = distinct tuple.
@@ -185,8 +179,8 @@ detail = sn.line(s.selection(), x="Ts", y="Px", by="Sym")
 - Streaming: `follow=True` tracks the latest data; `window="2h"` keeps a fixed span; user zoom/pan pauses follow until double-click or ⏵. `autorange` ∈ `fit`, `expand`, `progressive`.
 - ⏸ takes a server `snapshot()`; ⏵ releases it and animates the catch-up. `replay_scrub=True` adds a time scrubber that drives a server filter `Ts <= t` (A).
 - Blink and ring sources: removed rows fade over `decay` instead of vanishing. `stale_after="5s"` dims a group whose rows stopped ticking. `latency_from="EventTs"` shows render − event time in the HUD and legend (A).
-- `legend_stats_scope="visible"` computes stats over the visible range through `view_table()` → server `agg_by` (A).
-- `hover_table=orders` joins one row from `orders` on `by` + x at hover time; nothing extra ships in `marks` (A).
+- `legend_stats_scope="visible"` uses settled range/visibility messages to filter the source before server `agg_by`; no public view table is created (A).
+- `hover_table=orders` is opt-in tooltip enrichment: a hovered mark triggers a server lookup in `orders` on `by` + x, and only matching detail values return over the widget stream. Nothing extra ships in `marks`; this is not a table of hover events. Lookup cardinality, null handling, caching and stale-response rules must be specified before implementation (A).
 - `sn.state_timeline(t, x="Ts", y="Host", state="Status")` run-length encodes `state` server-side into rects per run (A).
 - `sn.sparklines(t, values="PxArr", by="Sym", columns=8)` draws a small-multiples grid from vector columns (A).
 - `link="name"` syncs axis ranges (by axis name), crosshair and hovered group across figures sharing the name on the page. `link=sn.link("name", axes=["x"], hover=True, selection=False, visibility=False)` chooses what syncs.
@@ -271,13 +265,13 @@ Every styling channel `c` takes the same kwargs, generated from the channel regi
 
 ## Data model
 
-Per figure the server exports one spec and a fixed set of tables. Client connections per figure: one widget message stream, one `marks` subscription, one `keys` subscription, and (A) one `state` input table. Layers, panes, facets, groups, annotations and levels add rows and columns to these tables.
+Per figure the server exports one spec and two transport tables. Client connections per figure: one widget message stream, one `marks` subscription and one `keys` subscription. Drawing tools optionally create a server-side `state` input table, written through the widget stream. Selection and view state stay client-side and emit callbacks; they do not create input tables. Layers, panes, facets, groups, annotations and levels add rows and columns to the transport tables.
 
 | Table   | Tier | Columns                                                                                                                                                                                                             |
 | ------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `marks` | M    | `Layer` int (stable id), `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int, typed slots `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category hashes; `Facet` int (A), `Ord` long (A)                  |
 | `keys`  | M    | `Kind` int (0 group \| 1 category), `Layer` int, `Axis` string, `Id` long, encoded `Key` string, `Label` string, `Order` long, normalized `B0…` string display columns; stat and `*_map` columns later |
-| `state` | A    | Input table: `Kind` int (selection \| drawing \| view), `Session` string, `Name`, `Pane`, `Layer`, `RowId` long, `Points` double[], `Style` string, `XMin`/`XMax`/`YMin`/`YMax` double                              |
+| `state` | A    | Optional drawing input table: `Session` string, `Name`, `Pane`, `Layer`, `RowId` long, `Points` double[], `Style` string                                                                                                                |
 
 Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weights), per-pane named axes, layers (mark, channel → slot, style, pane, `x_axis`, `y_axis`, kind: data \| annotation), facets, coords, calendar breakpoints, LOD levels/timeframes, assets, link name, events. PR 1 preserves future feature metadata in JSON `options`; those features become structural fields only when implemented.
 
@@ -290,13 +284,13 @@ Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weight
 - `RowId` identifies a source row within its layer; the full identity is `(Layer, RowIdHi, RowIdLo)`. Default IDs are engine-assigned monotonic longs stored by `update` without column/position dependencies. They survive modifications and shifts, but remove/add creates a new identity, including sorting that represents moves this way. Supply `row_id="ExistingLong"` when identity must survive such upstream operations or reconstruction; it must remain unique and non-null.
 - `Layer` ids are local to a figure and stable under updates. Composition remaps collisions without mutating its operands. PR 1 re-materializes exports lazily after explicit spec assignment; incremental live spec patches arrive later.
 - Palette index is keyed by group value `Id` across layers: the same `Sym` is one color in every layer. Assignment persists for the figure lifetime and in panel state; new groups take the next free index.
-- All ranges in events, the link bus, `view_table()` and `state` are wall-clock; a figure with a calendar converts at its edge.
+- All ranges in events and the link bus, and temporal drawing coordinates in `state`, are wall-clock; a figure with a calendar converts at its edge.
 - `i64` slots keep full precision in the shader. `f64` slots render at f32 after per-frame origin subtraction.
 - Category positions live in a per-axis position buffer; re-sorting rewrites that buffer, data stays put.
 - A group row with no mark rows draws nothing and still appears in the legend.
 - Hover on a row with `Lod > 0` shows the bucket's aggregates (min, max, first, last or the layer's aggregation) and the bucket span.
 - Literal annotations are a `new_table`; table-driven ones are the user's table `update_view`ed into the layer schema.
-- `selection(name)` = `source.where_in(state.where("Kind == SELECTION && Name == name"), "RowId")`.
+- Applications can build their own tables or source filters from `on_select`, `on_deselect` and `on_relayout`; Sonar does not maintain selection or view tables.
 - Assets (geometry, images) ship once over the message stream.
 
 ## Downsampling and levels
@@ -462,7 +456,7 @@ Code shape (Python):
 - `LinkBus` is a module-level `EventTarget` carrying wall-clock ranges; dashboards in different iframes stay unlinked.
 - `to_png`: server sends `PNG` request; the client renders at the requested size into an offscreen texture, `toBlob`, replies. With no connected client, `render.py` runs the headless renderer (`plugins/sonar/headless/`, Chromium with `--enable-unsafe-swiftshader`) against the figure's export tickets.
 - `sn.schema()` and `AGENTS.md` are generated from the chart and channel registries by `tools/gen_charts.py`; `--check` covers them.
-- `state` is one keyed `InputTable` per figure written through the widget message channel.
+- Drawing tools create one keyed `state` `InputTable` per figure only when the first drawing is created or drawings are explicitly restored, scoped by session and written through the widget message channel. Merely showing the drawing toolbar or reading an empty `drawings` result must not allocate an input table. Selection and relayout never write to it.
 - Scale modes `percent`/`indexed`: per-group origin found by binary search over the group index on the CPU per relayout (PR 21); compute shader in PR 45.
 - Layout transforms (treemap, sunburst, force, sankey, beeswarm, dendrogram) run on the client over the `keys`-sized aggregate; CPU up to 10⁴ items.
 - Density raster: 2D bins as a texture; `eq_hist` via a 256-bin histogram per frame on the CPU (A) or GPU (P).
@@ -470,6 +464,14 @@ Code shape (Python):
 - WebGL2 backend compiles GLSL from the same mark descriptors; storage buffers become textures, vertex pulling via `gl_VertexID`.
 - Flight transport fetches via `shareObject` tickets; Barrage deltas apply in the worker; `DeltaSource` interface unchanged.
 - Reuse `DheSafeCallbackWrapper` and the `MessageStream` push pattern from `plugins/tradingview-lightweight`.
+
+### Optional overhead is lazy
+
+- Unused optional features must not create engine tables/aggregations, subscriptions, workers, GPU buffers/pipelines, timers or background polling. Allocate expensive resources when the feature is enabled and actually needs them, not at figure construction or because a toolbar control exists.
+- Keep essential rendering and requested preprocessing eager where correctness or startup requires them. Laziness must not defer validation, hide errors or move a large synchronous initialization onto the first pointer event; expensive activation should be asynchronous, bounded and visibly loading when needed.
+- Drawings allocate storage on first create/restore. `hover_table=` performs lookups only for an active hover requiring details; coalesce requests, bound caches and discard stale replies. Legend statistics create only requested aggregations. Pick resources require enabled picking; export textures/headless processes require an export request. Profiling/HUD polling requires profiling to be enabled.
+- Cache reusable resources with explicit owners and bounded lifetimes. Stop optional work when disabled or hidden where safe; release transient resources after use and owned resources on disposal. Retain persistent drawing content until explicitly cleared or its owner closes.
+- Each expensive optional feature adds a test proving the unused path allocates none of its resources, repeated activation does not duplicate work, and disabling/disposal stops its recurring work. Benchmarks compare feature-off and feature-on costs without excluding activation latency.
 
 ## Stack
 
@@ -512,7 +514,7 @@ it contains no renderer.
 | 25  | A    | Polar / ternary / arc               | coords, `arc` mark, `pie`, `*_polar`, `scatter_ternary`, `bar_polar`                                                                                                                                                                 | 800    |
 | 26  | A    | Hierarchy                           | `rollup` transform, treemap/sunburst/icicle layouts, `drilldown`, breadcrumb                                                                                                                                                         | 800    |
 | 27  | A    | Pivot charts                        | `sn.pivot` aggregations per depth, totals, `kind` mappings, `from_pivot` adapter, hierarchy sources (`RollupTable`/`TreeTable`)                                                                                                      | 700    |
-| 28  | A    | Selections as tables                | `state` input table, `selection()`, `view_table()`, lasso, multi-brush, `sn.when`                                                                                                                                                    | 700    |
+| 28  | A    | Advanced selection                  | Lasso, multi-brush, client-side selection state and select/deselect callbacks; no selection/view input tables                                                                                                                         | 400    |
 | 29  | A    | Drawing tools                       | Tools, magnet, drawing rows in `state`, persistence, draw events                                                                                                                                                                     | 800    |
 | 30  | A    | Geo                                 | `geojson=` assets, earcut, projections, `polygon`, `choropleth`, `scatter_geo`, `line_geo`                                                                                                                                           | 800    |
 | 31  | A    | Graphs                              | `link`/`vector` marks, force/sankey/chord/dendrogram layouts (CPU), `sankey`, `network`, `quiver`                                                                                                                                    | 800    |
@@ -542,7 +544,7 @@ it contains no renderer.
 - Smooth tweening of mark positions between ticks
 - Chart Builder integration and a JS-only figure builder (the spec contract leaves them possible)
 - Groovy or other non-Python producers (the spec contract leaves them possible)
-- UI event and visibility tables (`events_table()`, `visible_table()`), shared or externally supplied `state` tables, and `editable=True` drag-writes to `InputTable` sources: callbacks and `selection()` cover the use
+- UI event, hover, selection and view tables (`events_table()`, `hover_table()`, `selection()`, `view_table()`, `visible_table()`), table-driven `sn.when`, shared or externally supplied `state` tables, and `editable=True` drag-writes to `InputTable` sources: applications can use callbacks and create tables only when needed. The `hover_table=` tooltip-enrichment kwarg and drawing tables remain in scope.
 - Window, cumulative-sum and regression transforms: compute them with `update_by` on the source table
 - Frame animation (`animation_frame`): data already ticks; `replay_scrub` covers replay
 - Double-float `f64` shader math and GPU sorting for `Ord`: revisit if a precision or ordering case appears
@@ -601,8 +603,9 @@ it contains no renderer.
 - [ ] (PR 24) OHLC switches 1m → 1h on zoom with a single filter swap.
 - [ ] (PR 26) Treemap from a `rollup` drills down and back via breadcrumb.
 - [ ] (PR 27) `sn.pivot(t, rows=["Desk", "Strategy"], columns="Month", values="Pnl")` renders grouped bars that drill from Desk to Strategy and tick; `kind="heatmap"` renders the same data as a matrix; `from_pivot` on a Core+ pivot matches `sn.pivot` on its source.
-- [ ] (PR 28) `selection()` ticks within one cycle of brush release and feeds a second figure.
+- [ ] (PR 28) Lasso and multi-brush selections persist through ticks, emit select/deselect callbacks, and create no selection or view input tables.
 - [ ] (PR 29) A drawn trend line persists across reload and appears in `Figure.drawings`.
+- [ ] (PR 29) A drawing-free figure creates no drawing input table, including after opening the toolbar or reading empty `drawings`; first create/restore allocates it once, and figure close releases ownership.
 - [ ] (PR 40) ⏸ freezes the chart while the source ticks; ⏵ catches up with no missing rows; a blink source fades prints over `decay`; `latency_from` reports under 100 ms on localhost.
 - [ ] (PR 41) `sn.line` on a `group_by` output renders one line per row; `sn.sparklines` with 1,000 rows renders at 60 fps; `state_timeline` ticks as states change; `hover_table=` shows a joined column without widening `marks`.
 - [ ] (PR 30) World choropleth, 250 regions, ticks at 10 Hz; geometry uploads once.
