@@ -1,6 +1,6 @@
 /* eslint-disable no-continue -- Skip hidden groups and unsupported positional channels in selection loops. */
 import type { SonarModel } from '../model/SonarModel';
-import type { SonarRenderer } from '../render/SonarRenderer';
+import type { ChartAxis, SonarRenderer } from '../render/SonarRenderer';
 import { Selection } from '../render/Selection';
 import { StyleEncoding } from '../render/StyleEncoding';
 import { channelReader } from '../render/values';
@@ -15,6 +15,13 @@ import {
   type ViewState,
 } from './ViewState';
 import type { ChartNavigation, PlotBox } from './ChartNavigation';
+import {
+  pauseAxis,
+  resumeAxis,
+  streamingEnabled,
+  windowSpan,
+  type StreamingControl,
+} from '../render/StreamingAxis';
 
 type Model = Pick<SonarModel, 'spec' | 'arena' | 'keys'> &
   Partial<Pick<SonarModel, 'events'>>;
@@ -78,7 +85,15 @@ export class ChartViewControls {
           {
             pane: pane.id,
             axes: axisRanges(renderer, pane.id),
-            follow: false,
+            follow: [...renderer.axesForPane(pane.id).values()].some(
+              axis => axis.following === true && axis.manual === undefined
+            ),
+            following: Object.fromEntries(
+              [...renderer.axesForPane(pane.id)].map(([name, axis]) => [
+                name,
+                axis.following === true && axis.manual === undefined,
+              ])
+            ),
           },
           pane.id
         );
@@ -110,6 +125,62 @@ export class ChartViewControls {
   /** Return navigation to automatic ranges while retaining legend visibility. */
   reset(): void {
     this.renderer()?.reset();
+    this.invalidate();
+    this.changed();
+  }
+
+  /** Publish one control per shared state, including named-axis range choices. */
+  streaming(chartAxes: readonly ChartAxis[]): StreamingControl[] {
+    const renderer = this.renderer();
+    if (renderer === undefined) return [];
+    const seen = new Set();
+    const result: StreamingControl[] = [];
+    for (const [id, axis] of renderer.axes) {
+      if (!streamingEnabled(axis) || seen.has(axis)) continue;
+      seen.add(axis);
+      const { options } = axis.definition;
+      const buttons = Array.isArray(options.range_buttons)
+        ? options.range_buttons
+        : [];
+      const spans = Array.isArray(options.range_spans)
+        ? options.range_spans
+        : [];
+      const choices = buttons.map((label, index) => ({
+        label: String(label),
+        span: String(spans[index]),
+      }));
+      if (
+        options.window != null &&
+        !choices.some(button => button.span === 'all')
+      ) {
+        choices.push({ label: 'all', span: 'all' });
+      }
+      const chrome = chartAxes.find(value => value.id === id);
+      result.push({
+        id,
+        label: String(options.title ?? chrome?.name ?? id),
+        following: axis.following === true && axis.manual === undefined,
+        window: axis.window === undefined ? undefined : String(axis.window),
+        buttons: choices,
+      });
+    }
+    return result;
+  }
+
+  /** Toggle only viewport following, never source updates or client subscriptions. */
+  follow(id: string, span?: string): void {
+    const axis = this.renderer()?.axes.get(id);
+    if (axis === undefined || !streamingEnabled(axis)) {
+      throw new Error('INVALID_AXIS: unknown streaming axis');
+    }
+    if (span !== undefined) {
+      const value =
+        axis.automatic.type === 'time' || span === 'all' ? span : Number(span);
+      const parsed = windowSpan(value);
+      resumeAxis(axis, parsed);
+    } else if (axis.following === true && axis.manual === undefined) {
+      pauseAxis(axis);
+    } else resumeAxis(axis);
     this.invalidate();
     this.changed();
   }

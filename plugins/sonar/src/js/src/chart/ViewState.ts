@@ -1,6 +1,11 @@
 /* eslint-disable no-continue -- Ignore axes absent from or incompatible with the current figure. */
 import type { SonarRenderer } from '../render/SonarRenderer';
 import { scaleValue } from '../render/AxisScale';
+import {
+  streamingEnabled,
+  updateStreaming,
+  windowSpan,
+} from '../render/StreamingAxis';
 
 export type NavigationMode = 'pan' | 'zoom' | 'select';
 
@@ -9,6 +14,7 @@ export interface ViewState {
   axes: Record<string, { origin: string | number; min: number; max: number }>;
   hidden: string[];
   mode: NavigationMode;
+  streaming?: Record<string, { enabled: boolean; window?: string | number }>;
 }
 
 /** Narrow persisted JSON at the panel boundary instead of trusting layout state. */
@@ -45,10 +51,39 @@ export function parseViewState(value: unknown): ViewState | undefined {
     }
     axes.set(id, { origin: axis.origin, min: axis.min, max: axis.max });
   }
+  const streaming: ViewState['streaming'] = {};
+  if ('streaming' in value && value.streaming !== undefined) {
+    if (
+      value.streaming === null ||
+      typeof value.streaming !== 'object' ||
+      Array.isArray(value.streaming)
+    ) {
+      throw new Error('INVALID_VIEW_STATE: invalid streaming state');
+    }
+    for (const [id, state] of Object.entries(value.streaming)) {
+      if (
+        state === null ||
+        typeof state !== 'object' ||
+        !('enabled' in state) ||
+        typeof state.enabled !== 'boolean'
+      ) {
+        throw new Error('INVALID_VIEW_STATE: invalid streaming axis');
+      }
+      const span = 'window' in state ? state.window : undefined;
+      if (span !== undefined) windowSpan(span);
+      streaming[id] = {
+        enabled: state.enabled,
+        ...(typeof span === 'number' || typeof span === 'string'
+          ? { window: span }
+          : {}),
+      };
+    }
+  }
   return {
     axes: Object.fromEntries(axes),
     hidden: value.hidden,
     mode: value.mode,
+    ...(Object.keys(streaming).length > 0 ? { streaming } : {}),
   };
 }
 
@@ -68,11 +103,48 @@ export function viewState(
       });
     }
   }
-  return { axes: Object.fromEntries(axes), hidden: [...renderer.hidden], mode };
+  const streaming: NonNullable<ViewState['streaming']> = {};
+  for (const [id, axis] of renderer.axes) {
+    if (!streamingEnabled(axis)) continue;
+    streaming[id] = {
+      enabled: axis.following === true,
+      ...(axis.window === undefined
+        ? {}
+        : {
+            window:
+              typeof axis.window === 'bigint'
+                ? String(axis.window)
+                : axis.window,
+          }),
+    };
+  }
+  return {
+    axes: Object.fromEntries(axes),
+    hidden: [...renderer.hidden],
+    mode,
+    ...(Object.keys(streaming).length > 0 ? { streaming } : {}),
+  };
 }
 
 /** Restore compatible axes only and reject corrupt saved ranges explicitly. */
 export function restoreView(renderer: SonarRenderer, state: ViewState): void {
+  for (const [id, saved] of Object.entries(state.streaming ?? {})) {
+    const axis = renderer.axes.get(id);
+    if (axis === undefined || !streamingEnabled(axis)) continue;
+    const span =
+      saved.window === undefined ? undefined : windowSpan(saved.window);
+    if (
+      span !== undefined &&
+      span !== 'all' &&
+      (typeof span === 'bigint') !== (axis.automatic.type === 'time')
+    ) {
+      continue;
+    }
+    axis.following = saved.enabled;
+    axis.window = span;
+    axis.manual = undefined;
+    updateStreaming(axis, axis.fitted ?? axis.automatic);
+  }
   for (const [id, saved] of Object.entries(state.axes)) {
     const axis = renderer.axes.get(id);
     if (axis === undefined) continue;

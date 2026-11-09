@@ -109,6 +109,7 @@ export function interactionScene(
               theme={chrome.theme}
             />
             <ChartTools
+              streaming={chrome.streaming}
               container={{ current: host }}
               controller={{ current: controller }}
               toolbar

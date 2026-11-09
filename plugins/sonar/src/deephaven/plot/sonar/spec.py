@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from importlib.resources import files
 import json
 import math
@@ -87,9 +87,28 @@ def axis(
     *,
     type: Literal["auto", "linear", "log", "time", "category"] = "auto",
     side: Literal["left", "right", "top", "bottom"] | None = None,
+    follow: bool = False,
+    window: str | float | None = None,
+    range_buttons: list[Json] | None = None,
+    autorange: Literal["fit", "expand"] = "fit",
     **options: Json,
 ) -> Axis:
-    """Declare a named axis. Additional JSON options are preserved in the spec."""
+    """Declare a named axis, with optional client-only streaming viewport controls.
+
+    ``follow`` tracks the greatest live non-annotation coordinate. ``window``
+    uses a Deephaven duration string for time axes or a numeric span otherwise;
+    it never filters or retains data. ``range_buttons`` selects spans or "all".
+    ``autorange="expand"`` retains historical bounds instead of shrinking.
+    Additional JSON options are preserved in the spec.
+    """
+    if follow is not False:
+        options["follow"] = follow
+    if window is not None:
+        options["window"] = window
+    if range_buttons is not None:
+        options["range_buttons"] = range_buttons
+    if autorange != "fit":
+        options["autorange"] = autorange
     result = Axis(type, side, options)
     definitions = cast(dict[str, Json], schema()["$defs"])
     try:
@@ -99,7 +118,9 @@ def axis(
         json.dumps(asdict(result), allow_nan=False)
     except (ValidationError, TypeError, ValueError) as error:
         raise SonarError("INVALID_AXIS", str(error)) from error
-    return result
+    from .streaming import streaming_axis
+
+    return streaming_axis(result)
 
 
 def schema() -> dict[str, Json]:
@@ -288,5 +309,24 @@ def from_dict(value: dict[str, Json]) -> Spec:
         options=data["options"],
         levels=tuple(data["levels"]),
     )
+    from .streaming import streaming_axis
+
+    panes = []
+    for pane in result.panes:
+        axes = {}
+        for name, definition in pane.axes.items():
+            channels = [
+                layer.channels.get(
+                    dimension, layer.channels.get("high") if dimension == "y" else None
+                )
+                for layer in result.layers
+                if layer.id in pane.layers
+                for dimension in ("x", "y")
+                if getattr(layer, f"{dimension}_axis") == name
+            ]
+            channel = next((value for value in channels if value is not None), None)
+            axes[name] = streaming_axis(definition, channel.dtype if channel else "")
+        panes.append(replace(pane, axes=axes))
+    result = replace(result, panes=tuple(panes))
     validate_references(result)
     return result

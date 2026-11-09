@@ -1,6 +1,7 @@
 import Ajv from 'ajv/dist/2020';
 import schema from './sonar-spec.json';
 import type { Spec, Channel } from './sonar-spec';
+import { validateStreaming } from '../render/StreamingAxis';
 
 const validate = new Ajv({ strict: true }).compile<Spec>(schema);
 
@@ -19,6 +20,7 @@ export function validateSpec(value: unknown): Spec {
   }
   const placed = new Set<number>();
   for (const pane of value.panes) {
+    Object.values(pane.axes).forEach(validateStreaming);
     for (const id of pane.layers) {
       const layer = layers.get(id);
       if (

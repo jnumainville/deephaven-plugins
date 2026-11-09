@@ -124,7 +124,7 @@ f = (
 - `y_axis="right"` is shorthand for an auto-named right axis; `y_axis="left"` for the default.
 - Wheel zoom in the plot rect scales every axis of the pane proportionally; drag on an axis scales that axis alone; drag an axis title to reorder stacked axes (A).
 - Each axis has its own `type` (`time`, `linear`, `log`, `category`, inferred by default), `calendar`, `follow`, `window`, `range_buttons`.
-- `follow=True` pins the axis end nearest the latest data. `window` is a duration for time axes or a span for numeric ones.
+- `follow=True` pins the greatest live nonannotation coordinate. `window` uses core ISO durations (e.g. `"PT2H"`) for time axes or coordinate spans for numeric ones, never row counts.
 - Linked figures (`link=`) sync axes by name; auto-named axes (`y_right_1`) link by that name.
 
 ### Escape hatches
@@ -174,8 +174,8 @@ f = f.update(
     x_axis=dict(
         calendar="USNYSE",
         follow=True,
-        window="2h",
-        range_buttons=["1h", "1d", "5d", "all"],
+        window="PT2H",
+        range_buttons=["PT1H", "P1D", "P5D", "all"],
     ),
     link="desk-1",
     legend_stats=["last", "avg"],
@@ -196,8 +196,8 @@ f2 = sn.from_spec(spec, f.tables)
 - `line` and `area` connect rows in table order within a group; `line_shape` ∈ `linear`, `hv`, `vh`, `hvh`, `spline`; `connect_gaps=False` breaks at nulls.
 - Axis type inference: `Instant`/`ZonedDateTime`/`LocalDate` → time; `LocalTime` → time of day; numeric, `BigDecimal`, `BigInteger` → linear; string, char, boolean → category. `sn.axis(type=)` overrides. Charts sharing an axis share its type.
 - `calendar` on a chart sets the calendar of that chart's x axis; shared axes share it. `session_shading=True` shades closed and pre/post sessions.
-- Streaming: `follow=True` tracks the latest data; `window="2h"` keeps a fixed span; user zoom/pan pauses follow until double-click or ⏵. `autorange` ∈ `fit`, `expand`, `progressive`.
-- ⏸ takes a server `snapshot()`; ⏵ releases it and animates the catch-up. `replay_scrub=True` adds a time scrubber that drives a server filter `Ts <= t` (A).
+- Streaming (PR11): `follow=True`, `window="PT2H"` keeps a fixed latest-data-relative span. Pan/zoom pauses the affected viewport, not ingestion; ⏵ catches up immediately. Range buttons select spans and resume; `"all"` fits available live data and is always offered for configured windows, even without explicit range buttons. Reset/double-click restores configured follow/window settings. `autorange` ∈ `fit`, `expand`; following takes precedence over expand. Shared axes follow/pause together; saved panel views retain runtime windows and pause state.
+- PR11 adds no snapshots, retention, filtering or subscriptions. Core duration parsing, `.tail`, experimental `time_window` and `update_by` remain the engine tools. Snapshot/catch-up animation and `replay_scrub=True` server filters are separate PR40 work (A); viewport pause does not imply a frozen dataset.
 - Blink and ring sources: removed rows fade over `decay` instead of vanishing. `stale_after="5s"` dims a group whose rows stopped ticking. `latency_from="EventTs"` shows render − event time in the HUD and legend (A).
 - `legend_stats_scope="visible"` uses settled range/visibility messages to filter the source before server `agg_by`; no public view table is created (A).
 - `hover_table=orders` is opt-in tooltip enrichment: a hovered mark triggers a server lookup in `orders` on `by` + x, and only matching detail values return over the widget stream. Nothing extra ships in `marks`; this is not a table of hover events. Lookup cardinality, null handling, caching and stale-response rules must be specified before implementation (A).
@@ -535,7 +535,7 @@ it contains no renderer.
 | 8   | M    | Zoom, select, toolbar, render modes | Axis drag, box select + dim, toolbar, context menu, PNG, `Esc`, events (select/deselect/relayout/dblclick), persisted state, `interactive` presets, toggles, `max_fps`, `render_on`                                                  | 800    |
 | 9   | M    | Layout tree + named axes            | `/` `\|` tree, weights, `rect=`, shared axes, `+` broadcast/superimpose, named axes on any side; retain unbounded per-draw transforms without another storage binding                                                                  | TBD    |
 | 10  | M    | Annotations                         | Literal and mixed-kind table-driven annotation layers in `marks`, hline/vline/rect/band/text/marker, shared GPU text/picking/export, `on_annotation_click`                                                                          | ~1,250 incl tests/docs/generated API |
-| 11  | M    | Streaming UX                        | `follow`, `window`, `range_buttons`, `autorange` strategies, pause/resume                                                                                                                                                            | 500    |
+| 11  | M    | Streaming UX                        | Client-only `follow`, core-normalized `window`, `range_buttons`, `autorange="fit"/"expand"`, per-axis viewport pause/resume and saved state; no server snapshots or new data policies                                                   | TBD incl tests/docs |
 | 12  | M    | Calendar                            | `XBiz`, breakpoints, session shading, tick inversion                                                                                                                                                                                 | 550    |
 | 13  | M    | LOD pyramid                         | M4 levels, level selection, filtered level 0, `zoom_lod` scenario                                                                                                                                                                    | 650    |
 | 14  | M    | Linked figures                      | `LinkBus`, `link=`, synced range/crosshair/hover group                                                                                                                                                                               | 400    |
@@ -647,7 +647,9 @@ it contains no renderer.
 - [x] (PR 10) `sn.hline(100)` and a 10k-row ticking annotation table both render; click delivers the row.
 - (PR 10 implementation) Literal annotations and engine-filtered mixed-kind annotation tables use the existing marks/keys pipeline. Ticking kind changes retain source row IDs; empty compatible kinds remain wired without more subscriptions. GPU text quads reuse packed style storage and the visible/picking/export shader, with browser-shaped multiline coverage cached per live string/font. Coordinate-only ticks and navigation do not repack text; membership, text and font changes rebuild bounded per-layer label storage. Actual device budgets are checked; rich placement/rotation/arrows remain PR20.
 - (PR 10 validation) Five engine tests, 25 focused JS unit tests and seven WebGPU/browser cases pass, including exact int64 coordinates, temporal inference, null/live text, kind transitions, layout broadcast, click dispatch with hover off, PNG text, 10k ticking rows and existing rule/rect regressions. Source/fixture types, strict mypy, Ruff, generator checks and ESLint pass. Built/reinstalled; installed M1 Max/Metal `annotation_tick` smoke runs 10k rolling rows at 1k source rows/s plus `sn.hline(100)`, with no errors, ~776 ms first completed paint and ~78.9 completed fps over three seconds of concurrent zoom. This is bounded integration evidence, not large-data performance certification.
-- [ ] (PR 11) `follow=True, window="2h"` tracks the latest row; pan pauses follow; ⏵ resumes.
+- [x] (PR 11) `follow=True, window="PT2H"` tracks the greatest live nonannotation coordinate; pan pauses only the viewport; ⏵ resumes. Core duration normalization, exact time/numeric spans, range buttons, shared axes and saved windows have targeted engine/unit/WebGPU coverage.
+- (PR 11 implementation) Core ISO duration normalization produces exact language-neutral spans, including whole-day LocalDate units. Nonannotation cached extrema drive live-edge navigation; pan/zoom and pause retain ingestion and change only viewport state. Toolbar controls deduplicate shared axes, preserve other axes on resume and persist selected windows/pause through panel state. `fit` and `expand` are implemented; ambiguous progressive autorange and snapshot/replay semantics are not included. Marks/keys transport and source retention remain unchanged.
+- (PR 11 validation) Three targeted engine tests, 43 focused JS unit tests and 13 WebGPU/browser controls/streaming cases pass, plus source/fixture types, strict mypy, Ruff, generator and ESLint checks. Built/reinstalled; installed M1 Max/Metal `streaming_tick` smoke runs 10k rolling rows/20 groups at 1k source rows/s, alternating follow and wheel-pause periods for three seconds: ~298 ms first completed paint, ~45.7 completed fps across both phases, ~11.6 ms p95 input-to-completion, three resumes, zero errors/long tasks. Following is data-driven rather than continuously animated; this small-workload smoke is not large-data performance certification.
 - [ ] (PR 12) Calendar figure shows no weekend gap; session shading matches the calendar; labels show wall-clock time.
 - [ ] (PR 13) 50M-row line opens at the coarsest level and refines to level 0 under budget; a bar layer downsamples by `sum`; levels extend as the table grows; `zoom_lod` holds 60 fps through every level.
 - [ ] (PR 14) Two figures with `link="a"` zoom and crosshair together; a third without `link` is unaffected; a calendar figure and a non-calendar figure linked on `x` agree on wall-clock range.

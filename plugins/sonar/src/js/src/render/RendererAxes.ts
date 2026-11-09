@@ -4,6 +4,12 @@ import type { Axis, Channel, Layout, Spec } from '../spec/sonar-spec';
 import { paneAxisKey } from './PaneLayout';
 import { BoundsIndex } from './BoundsIndex';
 import { axisType, makeScale, type AxisScale } from './AxisScale';
+import type { Extent } from './BoundsIndex';
+import {
+  windowSpan,
+  validateStreaming,
+  type WindowSpan,
+} from './StreamingAxis';
 import {
   positionChannels,
   RENDERED_MARKS,
@@ -20,6 +26,12 @@ export interface AxisState {
   labels: readonly string[];
   automatic: AxisScale;
   manual?: AxisScale;
+  liveExtent?: Extent;
+  fitted?: AxisScale;
+  expanded?: AxisScale;
+  following?: boolean;
+  window?: WindowSpan;
+  liveInitialized?: boolean;
 }
 
 /** Bind every positional endpoint to its named axis, including price extrema. */
@@ -46,6 +58,7 @@ export function rendererAxes(
       }
       const id = dimension === 'x' ? layer.x_axis : layer.y_axis;
       const definition = getOrThrow(definitions, id);
+      validateStreaming({ ...definition, type: axisType(definition, channel) });
       if (
         (axisType(definition, channel) === 'category') !==
         (channel.type === 'cat')
@@ -72,6 +85,11 @@ export function rendererAxes(
         positions: new Map(),
         labels: [],
         automatic: makeScale(definition, channel),
+        following: definition.options.follow === true,
+        window:
+          definition.options.window_span === undefined
+            ? undefined
+            : windowSpan(definition.options.window_span),
       };
       const names = dimension === 'x' ? ['x2'] : ['y2', 'open', 'low', 'close'];
       for (const endpoint of [
@@ -148,6 +166,10 @@ export function rendererAxes(
             axis.channel.dtype,
             axis.definition.options.calendar ?? null,
             axis.definition.options.range ?? null,
+            axis.definition.options.follow ?? false,
+            axis.definition.options.window_span ?? null,
+            axis.definition.options.range_spans ?? null,
+            axis.definition.options.autorange ?? 'fit',
           ]);
           const peer = peers.get(signature);
           if (peer === undefined) {
@@ -164,5 +186,22 @@ export function rendererAxes(
     return descendants;
   };
   share(spec.layout);
+  for (const axis of new Set(axes.values())) {
+    if (
+      (axis.definition.options.follow === true ||
+        axis.definition.options.window != null ||
+        axis.definition.options.range_buttons != null) &&
+      !axis.layers.some(source =>
+        spec.layers.some(
+          layer =>
+            layer.id === source.layer && layer.options.annotation !== true
+        )
+      )
+    ) {
+      throw new Error(
+        'INVALID_AXIS: streaming requires a nonannotation coordinate source'
+      );
+    }
+  }
   return axes;
 }

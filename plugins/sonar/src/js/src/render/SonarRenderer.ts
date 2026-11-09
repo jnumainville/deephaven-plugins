@@ -1,4 +1,5 @@
 import { getOrThrow } from '@deephaven/utils';
+import { updateStreaming, streamingEnabled, windowSpan } from './StreamingAxis';
 import type { KeyIndex } from '../model/KeyIndex';
 import type { ArenaChanges, MarkArena } from '../model/MarkArena';
 import type { Axis, Layer, Spec } from '../spec/sonar-spec';
@@ -146,6 +147,7 @@ export class SonarRenderer {
     const categoriesChanged = this.keyRevision !== this.keys.categoryRevision;
     for (const axis of new Set(this.axes.values())) {
       let extent: Extent | undefined;
+      let liveExtent: Extent | undefined;
       if (axisType(axis.definition, axis.channel) === 'category') {
         if (categoriesChanged || this.initial) {
           const entries = new Map<
@@ -172,6 +174,15 @@ export class SonarRenderer {
         for (const value of axis.layers) {
           const bounds = value.bounds.update(changes);
           if (bounds !== undefined) {
+            if (this.layers.get(value.layer)?.options.annotation !== true) {
+              liveExtent =
+                liveExtent === undefined
+                  ? bounds
+                  : [
+                      bounds[0] < liveExtent[0] ? bounds[0] : liveExtent[0],
+                      bounds[1] > liveExtent[1] ? bounds[1] : liveExtent[1],
+                    ];
+            }
             extent =
               extent === undefined
                 ? bounds
@@ -182,6 +193,7 @@ export class SonarRenderer {
           }
         }
       }
+      axis.liveExtent = liveExtent;
       axis.automatic = makeScale(axis.definition, axis.channel, extent);
     }
     const coordinates = new Map<number, Coordinates>();
@@ -241,6 +253,9 @@ export class SonarRenderer {
         min: axis.automatic.min - padding,
         max: axis.automatic.max + padding,
       };
+    }
+    for (const axis of new Set(this.axes.values())) {
+      updateStreaming(axis, axis.automatic);
     }
     const changed: DrawGroup[] = [];
     const groupChanges = new Set(changes.groups);
@@ -601,6 +616,16 @@ export class SonarRenderer {
       pane === undefined ? this.axes.values() : this.axesForPane(pane).values()
     )) {
       axis.manual = undefined;
+      axis.expanded = undefined;
+      axis.liveInitialized = false;
+      if (streamingEnabled(axis)) {
+        axis.following = axis.definition.options.follow === true;
+        axis.window =
+          axis.definition.options.window_span === undefined
+            ? undefined
+            : windowSpan(axis.definition.options.window_span);
+      }
+      updateStreaming(axis, axis.fitted ?? axis.automatic);
     }
   }
 

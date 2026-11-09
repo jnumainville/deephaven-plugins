@@ -4,6 +4,7 @@ import { uncovered } from '../render/PaneLayout';
 import type { SonarTheme, Viewport } from '../render/Backend';
 import type { Tick } from './ticks';
 import type { Colorbar } from './Colorbars';
+import type { StreamingControl } from '../render/StreamingAxis';
 
 export interface AxisChrome extends ChartAxis {
   readonly ticks: readonly Tick[];
@@ -17,6 +18,7 @@ export interface ChartChrome {
   readonly viewport: Viewport;
   readonly theme: SonarTheme;
   readonly colorbars?: readonly Colorbar[];
+  readonly streaming?: readonly StreamingControl[];
 }
 
 /** Draw gridlines beneath the transparent mark canvas, once per dimension. */

@@ -264,6 +264,9 @@ async function run() {
           let frames = 0;
           const gaps = [];
           const longTasks = [];
+          let followingFrames = 0;
+          let pausedFrames = 0;
+          let resumes = 0;
           const observer = new PerformanceObserver(entries => {
             for (const entry of entries.getEntries())
               longTasks.push(entry.duration);
@@ -277,7 +280,14 @@ async function run() {
             previous = now;
             const elapsed = now - start;
             const direction = Math.floor(elapsed / 1000) % 2 === 0 ? -1 : 1;
-            element.querySelector('canvas').dispatchEvent(
+            const followingPhase = scenario === 'streaming_tick' && elapsed % 1000 < 500;
+            if (followingPhase) {
+              const button = element.querySelector('[data-testid="toolbar-follow"]');
+              if (button?.getAttribute('aria-pressed') === 'false') {
+                button.click();
+                resumes += 1;
+              }
+            } else element.querySelector('canvas').dispatchEvent(
               new WheelEvent('wheel', {
                 bubbles: true,
                 cancelable: true,
@@ -286,6 +296,11 @@ async function run() {
                 deltaY: direction * 12,
               })
             );
+            if (scenario === 'streaming_tick') {
+              const button = element.querySelector('[data-testid="toolbar-follow"]');
+              if (button?.getAttribute('aria-pressed') === 'true') followingFrames += 1;
+              else pausedFrames += 1;
+            }
             if (scenario === 'hover_legend') {
               element.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove', {
                 bubbles: true, pointerId: 1,
@@ -303,6 +318,11 @@ async function run() {
                 raf_max_ms: Math.max(...gaps),
                 long_tasks: longTasks.length,
                 longest_task_ms: longTasks.length ? Math.max(...longTasks) : 0,
+                ...(scenario === 'streaming_tick' ? {
+                  following_frames: followingFrames,
+                  paused_frames: pausedFrames,
+                  resumes,
+                } : {}),
               });
             }
           };

@@ -327,6 +327,7 @@ export class ChartController {
         }));
       const viewport = this.renderer.viewport(this.width, this.height);
       const colorbars = colorbarChrome(this.renderer, this.format);
+      const streaming = this.controls.streaming(axes);
       this.interactions.frame(this.theme);
       const signature = JSON.stringify({
         width,
@@ -344,6 +345,7 @@ export class ChartController {
           axis.occlusions,
         ]),
         colorbars,
+        streaming,
       });
       if (signature !== this.chromeSignature) {
         this.chromeSignature = signature;
@@ -354,6 +356,7 @@ export class ChartController {
           viewport,
           theme: this.theme,
           colorbars,
+          streaming,
         });
       }
       monitor.record('cpu_frame', performance.now() - started);

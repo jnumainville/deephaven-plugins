@@ -33,6 +33,7 @@ def parse_args() -> argparse.Namespace:
             "hover_legend",
             "layout_tick",
             "annotation_tick",
+            "streaming_tick",
         ],
         default="line_by",
     )
@@ -165,6 +166,23 @@ def _interactive_figure(source: Table, args: argparse.Namespace) -> Figure:
     """Build raw-mark interaction and recursive-layout benchmark workloads."""
     import deephaven.plot.sonar as sn
 
+    if args.scenario == "streaming_tick":
+        source = source.update(
+            "Timestamp=epochNanosToInstant(1700000000000000001L + (long)(X * 1000000000L))"
+        )
+        return sn.line(
+            source,
+            "Timestamp",
+            "Y",
+            by="Trace",
+            row_id="RowId",
+            x_axis=sn.axis(
+                follow=True,
+                window="PT0.5S",
+                range_buttons=["PT0.1S", "PT0.5S", "PT1S", "all"],
+            ),
+            y_axis=sn.axis(autorange="expand"),
+        ) + sn.hline(100)
     if args.scenario == "annotation_tick":
         source = source.update(
             [

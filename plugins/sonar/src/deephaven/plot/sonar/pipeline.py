@@ -76,8 +76,10 @@ def allocate_slots(channels: Mapping[str, str], source: Source) -> dict[str, Cha
 
 def resolve_axis(value: Option, default: str) -> tuple[str, Axis]:
     """Normalize an axis name, side shorthand, or explicit definition."""
+    from .streaming import streaming_axis
+
     if isinstance(value, Axis):
-        return default, value
+        return default, streaming_axis(value)
     if isinstance(value, dict):
         props = dict(value)
         kind = cast(
@@ -87,7 +89,7 @@ def resolve_axis(value: Option, default: str) -> tuple[str, Axis]:
         side = cast(
             Literal["left", "right", "top", "bottom"] | None, props.pop("side", None)
         )
-        return default, Axis(kind, side, props)
+        return default, streaming_axis(Axis(kind, side, props))
     if isinstance(value, str):
         if value in ("right", "left", "top", "bottom"):
             name = default if value in ("left", "bottom") else f"{default}_{value}"

@@ -7,11 +7,14 @@ import {
   vsClearAll,
   vsDeviceCamera,
   vsScreenFull,
+  vsDebugPause,
+  vsDebugStart,
 } from '@deephaven/icons';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { ChartController } from './ChartController';
 import type { HitResult } from './HitValues';
 import type { NavigationMode } from './ViewState';
+import type { StreamingControl } from '../render/StreamingAxis';
 
 const icons = {
   pan: vsMove,
@@ -34,6 +37,7 @@ export default function ChartTools({
   navigation = true,
   error,
   initialMode = 'pan',
+  streaming = [],
 }: {
   container: RefObject<HTMLDivElement>;
   controller: RefObject<ChartController | undefined>;
@@ -44,6 +48,7 @@ export default function ChartTools({
   navigation?: boolean;
   error: (error: Error) => void;
   initialMode?: NavigationMode;
+  streaming?: readonly StreamingControl[];
 }): JSX.Element {
   const [mode, setMode] = useState<NavigationMode>(
     initialMode === 'select' && !full ? 'pan' : initialMode
@@ -168,6 +173,56 @@ export default function ChartTools({
           >
             <FontAwesomeIcon icon={icons.reset} />
           </button>
+          {navigation &&
+            streaming.map(axis => (
+              <div
+                className="sonar-streaming-tools"
+                key={axis.id}
+                role="group"
+                aria-label={`${axis.label} streaming`}
+                data-testid="streaming-axis"
+              >
+                <span className="sonar-streaming-label">{axis.label}</span>
+                <button
+                  type="button"
+                  data-testid="toolbar-follow"
+                  aria-label={`${
+                    axis.following ? 'Pause' : 'Resume'
+                  } following ${axis.label}`}
+                  title={`${axis.following ? 'Pause' : 'Resume'} following ${
+                    axis.label
+                  }`}
+                  aria-pressed={axis.following}
+                  onClick={() =>
+                    run(() => controller.current?.controls.follow(axis.id))
+                  }
+                >
+                  <FontAwesomeIcon
+                    icon={axis.following ? vsDebugPause : vsDebugStart}
+                  />
+                </button>
+                {axis.buttons.map(button => (
+                  <button
+                    type="button"
+                    key={button.label}
+                    data-testid="toolbar-range"
+                    aria-label={`${axis.label}: ${button.label}`}
+                    aria-pressed={axis.following && axis.window === button.span}
+                    onClick={() =>
+                      run(
+                        () =>
+                          controller.current?.controls.follow(
+                            axis.id,
+                            button.span
+                          )
+                      )
+                    }
+                  >
+                    {button.label.replace(/^PT?/, '').toLowerCase()}
+                  </button>
+                ))}
+              </div>
+            ))}
           {full && (
             <button
               type="button"

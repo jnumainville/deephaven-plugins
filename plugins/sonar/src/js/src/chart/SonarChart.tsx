@@ -132,6 +132,7 @@ export default function SonarChart({
       <style>{styles}</style>
       {chrome !== undefined && error === undefined && (
         <ChartTools
+          streaming={chrome?.streaming}
           container={container}
           controller={controller}
           full={interactive === 'full'}

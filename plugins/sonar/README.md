@@ -70,7 +70,7 @@ dual_axis = price + sn.bar(data, "Timestamp", "Volume", y_axis="volume").update_
 - `/` shares compatible x axes by default; `|` keeps axes independent.
   `sn.stack(..., share_x=False)` and `sn.beside(..., share_y=True)` override
   these defaults. Sharing requires the same axis name, type, dtype, range
-  and calendar. It unions live bounds and links navigation without adding
+  calendar and streaming settings. It unions live bounds and links navigation without adding
   subscriptions. Time works on either orientation with exact integer origins.
 - `heights=` and `widths=` are positive relative weights.
   `rect=[x, y, width, height]` uses top-left fractions of the figure's available
@@ -95,6 +95,91 @@ dual_axis = price + sn.bar(data, "Timestamp", "Volume", y_axis="volume").update_
   subscriptions. Axes use per-draw transforms, not a fixed-size GPU axis array;
   there are no public pane, axis or channel-count caps. Device/memory limits
   still apply. Calendar session transforms remain a later PR.
+
+### Streaming viewports
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+data = time_table("PT0.1S").update("Price=100 + sin(ii / 10.0)").tail(500)
+live = sn.line(
+    data,
+    "Timestamp",
+    "Price",
+    x_axis=sn.axis(
+        follow=True,
+        window="PT20S",
+        range_buttons=["PT10S", "PT20S", "PT1M", "all"],
+    ),
+    y_axis=sn.axis(autorange="expand"),
+)
+longer = live.update_axes("x", follow=True, window="PT1M")
+```
+
+- `follow=True` anchors the greatest currently delivered coordinate, not the
+  last physical row or wall clock. Annotations never move that anchor.
+  Windows work on x, y and named axes. Compatible shared axes follow/pause together.
+- Temporal windows use Deephaven core duration syntax, such as `"PT2H"` or
+  `"P1D"`; numeric `window=100` means 100 coordinate units, **not rows**.
+  `LocalDate` windows require whole days. Streaming requires an unfixed
+  linear/time axis with a nonannotation coordinate source.
+- Pan, wheel zoom, box zoom or axis drag pauses following on the affected axes.
+  Data keeps ticking. The pause/resume icon freezes only that axis's viewport;
+  resume catches up immediately, retaining its selected window and other axes.
+  A window configured without `follow=True` initializes a fixed trailing view
+  when the first data arrives.
+- Range buttons select a window and resume following. `"all"` fits the
+  currently available live data, not discarded history. A configured window
+  always offers an `all` button, even without `range_buttons`. Reset/double-click
+  restores the figure's configured follow/window settings.
+- `autorange="fit"` fits current bounds; `"expand"` retains observed bounds
+  until reset or figure replacement. Explicit following windows take precedence.
+  A following axis with no fixed window fits the available live data.
+- These are client viewport policies: no source filtering, snapshot, retention
+  rules, new subscriptions or routine control round trips. Use core `.tail(...)`,
+  `deephaven.experimental.time_window` or `update_by` for engine data policies.
+  Core `time_window` is wall-clock membership aging, not a latest-data viewport.
+
+#### Two independent x axes
+
+The bottom axis shows time; the top axis shows sample number. Each layer uses
+its own x axis, with separate follow/window controls:
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+data = (
+    time_table("PT0.1S").update(["Sample=ii", "Price=100 + sin(ii / 10.0)"]).tail(500)
+)
+by_time = sn.line(
+    data,
+    "Timestamp",
+    "Price",
+    color="royalblue",
+    x_axis=sn.axis(title="Time", follow=True, window="PT20S"),
+)
+by_sample = sn.scatter(
+    data,
+    "Sample",
+    "Price",
+    x_axis="sample",
+    color="tomato",
+    size=3,
+).update_axes(
+    "sample",
+    side="top",
+    title="Samples",
+    follow=True,
+    window=200,
+    range_buttons=[100, 200, 500],
+)
+two_x_axes = by_time + by_sample
+```
+
+Axis drags and each axis's follow/range buttons act independently. Plot-area
+pan/zoom affects both x axes (and y); choosing `all` on one does not reset the other.
 
 ### Marks
 
@@ -513,7 +598,8 @@ interactive = sn.line(
   host CSS: shadows, complex custom backgrounds and offscreen legend rows
   are not reproduced.
 - Saved dashboard **panel layouts** retain manual axis ranges (including exact
-  int64 origins), hidden groups and drag mode. Automatic axes remain automatic;
+  int64 origins), selected streaming windows, follow/pause state, hidden groups
+  and drag mode. Automatic axes remain automatic;
   selection/data rows are not serialized. Multi-pane axis identities include
   both pane and local axis name. Saving/loading uses the host's
   `panelState` contract, not local storage or a new table. This does not make
@@ -522,7 +608,9 @@ interactive = sn.line(
 - `on_double_click` receives normalized `x/y`; `on_select` receives
   `{pane, ranges, layers: [{layer, groups, count}]}` with exact int64 ranges
   as decimal strings. `on_deselect` receives `{pane}`. `on_relayout` fires
-  250 ms after navigation settles with `{pane, axes, follow: False}`. Mode
+  250 ms after navigation settles with `{pane, axes, follow, following}`.
+  `following` maps each pane-local axis name to its active-follow boolean;
+  `follow` is true if any axis in that pane is actively following. Mode
   and legend changes persist without producing false relayout events.
   Events use the existing bounded widget messages; oversized selection
   summaries fail explicitly rather than silently truncating.
@@ -530,7 +618,7 @@ interactive = sn.line(
   dropping table deltas. `render_on="interval:250ms"` coalesces data-driven
   redraws; `"tick"` is the default. Interactions remain responsive and can
   flush the latest accumulated data early. Hidden/unchanged charts do not
-  continuously animate. Follow/pause/range buttons remain PR11 work; the host
+  continuously animate. The host
   "open as table" accessibility fallback remains PR36 work.
 
 The default legend is borderless and theme-native, with rounded swatches,
@@ -778,12 +866,19 @@ Table map and automatic group symbols through the installed plugin.
 canvas, with weighted nested stacks, an overlay and shared x ranges.
 `annotation_tick` exercises a rolling mixed-kind annotation table (markers,
 labels, reference lines, rectangles and bands), plus the literal `sn.hline(100)`.
+`streaming_tick` uses exact timestamps, a following half-second window,
+range buttons and expanding y bounds. It alternates 500 ms following periods
+with 500 ms concurrent wheel input, resumes through the actual toolbar, and
+reports following/paused frame samples and resume counts. It does not force
+continuous redraws while only data ticks are arriving.
 For a bounded annotation smoke:
 
 ```sh
 npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
   --scenario annotation_tick --rows 10000 --groups 20 --rate 1000 --seconds 3 --headed
 ```
+
+For the same bounded streaming smoke, use `--scenario streaming_tick`.
 
 `hover_legend` combines ticking group statistics, last labels, extra hover data,
 unified hover and concurrent zoom/pointer movement. For example:
