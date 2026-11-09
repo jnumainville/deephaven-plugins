@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING
 from importlib.metadata import version
@@ -34,6 +35,7 @@ def parse_args() -> argparse.Namespace:
             "layout_tick",
             "annotation_tick",
             "streaming_tick",
+            "calendar_tick",
         ],
         default="line_by",
     )
@@ -166,6 +168,8 @@ def _interactive_figure(source: Table, args: argparse.Namespace) -> Figure:
     """Build raw-mark interaction and recursive-layout benchmark workloads."""
     import deephaven.plot.sonar as sn
 
+    if args.scenario == "calendar_tick":
+        return _calendar_figure(source, args.groups)
     if args.scenario == "streaming_tick":
         source = source.update(
             "Timestamp=epochNanosToInstant(1700000000000000001L + (long)(X * 1000000000L))"
@@ -228,6 +232,44 @@ def _interactive_figure(source: Table, args: argparse.Namespace) -> Figure:
         return sn.stack((line | points) / overlay, area, heights=[3, 1])
     constructor = sn.scatter if args.scenario == "scatter_1m" else sn.line
     return constructor(source, x="X", y="Y", by="Trace", row_id="RowId")
+
+
+def _calendar_figure(source: Table, groups: int) -> Figure:
+    """Simulate trading-minute events across core-defined sessions and weekends."""
+    from deephaven.calendar import add_calendar, calendar
+    from deephaven.time import to_j_local_date
+    import deephaven.plot.sonar as sn
+
+    add_calendar(
+        str(Path(__file__).resolve().parents[1] / "test/resources/sonar.calendar")
+    )
+    __sn_cal = calendar("SONAR_TEST")
+    __sn_dates = __sn_cal.businessDates(
+        to_j_local_date("2024-03-08"), __sn_cal.lastValidDate()
+    )
+    source = source.update(
+        [
+            f"Sample=java.lang.Math.floorDiv(RowId, {groups}L) * 60L",
+            "Day=__sn_dates[(int)(Sample / 19800L)]",
+            "Second=Sample % 19800L",
+            "Timestamp=Day.atTime(9,30).atZone(__sn_cal.timeZone()).toInstant()"
+            ".plusSeconds(Second + (Second >= 9000L ? 3600L : 0L))",
+        ]
+    )
+    return sn.line(
+        source,
+        "Timestamp",
+        "Y",
+        by="Trace",
+        row_id="RowId",
+        x_axis=sn.axis(
+            calendar="SONAR_TEST",
+            session_shading=True,
+            follow=True,
+            window="PT1H",
+            range_buttons=["PT1H", "PT4H", "all"],
+        ),
+    )
 
 
 if __name__ == "__main__":

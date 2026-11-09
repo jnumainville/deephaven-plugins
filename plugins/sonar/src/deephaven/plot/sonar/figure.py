@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from threading import RLock
 from typing import cast
 
@@ -13,27 +13,16 @@ from deephaven.update_graph import auto_locking_ctx
 
 from .errors import Json, SonarError
 from .pipeline import Option, resolve_channels, resolve_axis
-from .sources import Resources, Source
+from .sources import Binding, Imported, Resources, Source
 from .spec import Axis, Layer, Spec, from_dict, to_dict
 from .tables import _align, build_tables, required_schemas, table_schema
 from .styling import normalize_styles
 from .style_channels import STYLE_CHANNELS
 from .group_style_options import group_metadata, normalize_group_options
 from .interactions import Handlers, validate_options
+from .calendar import calendar_signature
 
 Selector = int | str | Callable[[Layer], bool] | None
-
-
-@dataclass(frozen=True)
-class Imported:
-    """Bind a restored layer to transport tables and their shared liveness owner."""
-
-    tables: Mapping[str, Table]
-    layer: int
-    resources: Resources
-
-
-Binding = Source | Imported
 
 
 def _matches(layer: Layer, index: int, selector: Selector) -> bool:
@@ -59,6 +48,7 @@ class Figure:
         """Validate and detach the spec while retaining shared source bindings."""
         self._spec = from_dict(to_dict(spec))
         self._bindings = dict(bindings)
+        self._validate_calendar_bindings(self._spec)
         validate_options(self._spec.options)
         for layer in self._spec.layers:
             validate_options(layer.options)
@@ -77,6 +67,7 @@ class Figure:
     def spec(self, value: dict[str, Json]) -> None:
         """Replace the spec after validating it against available source bindings."""
         replacement = from_dict(value)
+        self._validate_calendar_bindings(replacement)
         validate_options(replacement.options)
         for layer in replacement.layers:
             validate_options(layer.options)
@@ -88,6 +79,13 @@ class Figure:
             self._ensure_open()
             self._spec = replacement
             self._tables = None
+
+    def _validate_calendar_bindings(self, spec: Spec) -> None:
+        """Require original sources when a calendar projection changes."""
+        for layer in spec.layers:
+            binding = self._bindings.get(layer.id)
+            if isinstance(binding, Imported):
+                binding.validate_calendar(calendar_signature(spec, layer))
 
     def _ensure_open(self) -> None:
         """Reject operations after this figure's resources have been released."""
@@ -181,7 +179,9 @@ class Figure:
         result = self._declare_axes(axes) if axes is not None else self
         properties = dict(self._spec.options)
         for key, value in patch.items():
-            if key in ("x_axis", "y_axis"):
+            if key in ("calendar", "session_shading"):
+                result = result._update_direction("x", {key: cast(Json, value)})
+            elif key in ("x_axis", "y_axis"):
                 result = result._update_direction(key[0], value)
             elif key.startswith(("x_axis_", "y_axis_", "x_axis.", "y_axis.")):
                 direction = key[0]
@@ -319,7 +319,10 @@ class Figure:
         columns = {
             name: c.column
             for name, c in layer.channels.items()
-            if not isinstance(binding, Source) or c.column in binding.table.definition
+            if not name.startswith("wall:")
+            and (
+                not isinstance(binding, Source) or c.column in binding.table.definition
+            )
         }
         options = dict(layer.options)
         if isinstance(binding, Source):
@@ -389,5 +392,9 @@ def from_spec(spec: dict[str, Json], tables: Mapping[str, Table]) -> Figure:
             )
         resources.scope.manage(tables[name])
     return Figure(
-        parsed, {l.id: Imported(dict(tables), l.id, resources) for l in parsed.layers}
+        parsed,
+        {
+            l.id: Imported(dict(tables), l.id, resources, calendar_signature(parsed, l))
+            for l in parsed.layers
+        },
     )

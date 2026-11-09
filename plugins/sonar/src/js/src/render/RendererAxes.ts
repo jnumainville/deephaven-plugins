@@ -5,6 +5,7 @@ import { paneAxisKey } from './PaneLayout';
 import { BoundsIndex } from './BoundsIndex';
 import { axisType, makeScale, type AxisScale } from './AxisScale';
 import type { Extent } from './BoundsIndex';
+import type { CalendarScale } from './CalendarScale';
 import {
   windowSpan,
   validateStreaming,
@@ -32,6 +33,7 @@ export interface AxisState {
   following?: boolean;
   window?: WindowSpan;
   liveInitialized?: boolean;
+  calendar?: CalendarScale;
 }
 
 /** Bind every positional endpoint to its named axis, including price extrema. */

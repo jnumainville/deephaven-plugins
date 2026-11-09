@@ -316,6 +316,13 @@ export class ChartController {
         .chartAxes(this.width, this.height)
         .map(axis => ({
           ...axis,
+          sessions:
+            axis.options.session_shading === true
+              ? axis.scale.calendar?.bands(
+                  axis.scale,
+                  axis.viewport?.[axis.dimension === 'x' ? 'width' : 'height']
+                )
+              : undefined,
           ticks: axisTicks(axis, this.format, {
             measure: text => tickContext.measureText(text).width,
             height: Math.max(
@@ -343,6 +350,7 @@ export class ChartController {
           axis.visible,
           axis.backdrop,
           axis.occlusions,
+          axis.sessions,
         ]),
         colorbars,
         streaming,

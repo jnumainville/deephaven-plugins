@@ -34,8 +34,8 @@ restored = sn.from_spec(figure.spec, figure.tables)
   `update_layers(kind="line", y="OtherColumn")` rewires source columns.
 - Axis configuration: `x_axis=sn.axis(...)`, `y_axis="volume"` and
   `update(axes={"volume": {"side": "right"}})`. Named axes render on any side;
-  compatible shared axes navigate together; calendars and follow behavior
-  arrive in later PRs.
+  compatible shared axes navigate together. Business calendars and streaming
+  viewport controls are implemented below.
 - Styling channels, group maps and ordered group rules are implemented below.
   Hover, legend controls and mark/hover/legend callbacks are implemented below.
   Selection, navigation/export tools and saved panel views are implemented below.
@@ -94,7 +94,7 @@ dual_axis = price + sn.bar(data, "Timestamp", "Volume", y_axis="volume").update_
 - Layouts share one GPU canvas, model, arena and the same two transport
   subscriptions. Axes use per-draw transforms, not a fixed-size GPU axis array;
   there are no public pane, axis or channel-count caps. Device/memory limits
-  still apply. Calendar session transforms remain a later PR.
+  still apply.
 
 ### Streaming viewports
 
@@ -180,6 +180,81 @@ two_x_axes = by_time + by_sample
 
 Axis drags and each axis's follow/range buttons act independently. Plot-area
 pan/zoom affects both x axes (and y); choosing `all` on one does not reset the other.
+
+### Business calendars
+
+`calendar="USNYSE"` uses that **registered core calendar**; `calendar=True`
+uses core's default. Register exchange calendars with
+`deephaven.calendar.add_calendar(path)` first. Names are not bundled or
+guessed by Sonar; an unregistered name fails explicitly.
+
+This self-contained example registers a simple demonstration calendar (not an
+exchange holiday calendar), then plots Friday and Monday without a weekend gap:
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from deephaven import empty_table
+from deephaven.calendar import add_calendar
+import deephaven.plot.sonar as sn
+
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "sonar-demo.calendar"
+    path.write_text(
+        """<calendar>
+<name>SONAR_DEMO</name><timeZone>America/New_York</timeZone>
+<firstValidDate>2024-01-01</firstValidDate>
+<lastValidDate>2024-12-31</lastValidDate>
+<default>
+<businessTime><open>09:30</open><close>16:00</close></businessTime>
+<weekend>Saturday</weekend><weekend>Sunday</weekend>
+</default></calendar>"""
+    )
+    add_calendar(str(path))
+
+data = empty_table(120).update(
+    [
+        "Ts=ii < 60 ? parseInstant(`2024-03-08T20:00:00Z`).plusSeconds(ii * 60) "
+        ": parseInstant(`2024-03-11T13:30:00Z`).plusSeconds((ii - 60) * 60)",
+        "Price=100 + sin(ii / 10.0)",
+    ]
+)
+trading = sn.line(
+    data,
+    "Ts",
+    "Price",
+    calendar="SONAR_DEMO",
+    session_shading=True,
+)
+```
+
+- Calendar rules, timezones, holidays, early closes, split sessions and DST
+  come from Deephaven core. Only absolute `Instant`/`ZonedDateTime` coordinates
+  support business calendars; numeric, LocalDate and LocalTime axes reject them.
+  Use `sn.axis(calendar=..., session_shading=True)` for named axes or time on y.
+- Closed time occupies zero width. Off-session observations collapse to the
+  preceding close; they are **not filtered out**. Exact raw timestamps remain
+  available in hover/click values, including observations sharing that position.
+- Tick/crosshair labels and select/relayout ranges use wall-clock timestamps.
+  Labels respect the host timezone and formatting settings. At a collapsed
+  boundary, inverse axis ranges choose the next open; raw mark values remain exact.
+- `window="PT1H"` means one **business hour** on that axis, including across
+  lunch breaks/weekends. Pan, zoom, range buttons, shared axes and saved views
+  use the same business-coordinate navigation.
+- Shading alternates open-session bands, including shortened sessions.
+  Closed/pre/post-market intervals cannot be shaded as bands because they have
+  zero width. Subpixel sessions are omitted from shading when zoomed far out.
+  Shading appears in PNG exports as well as the chart.
+- Exact business coordinates are calculated inside engine formulas. Raw
+  timestamp slots and a finite inverse schedule are carried in the existing
+  `marks`/`keys` tables. The full registered calendar's valid schedule is sent
+  once, not rebuilt on ticks; very long calendar ranges therefore have a larger
+  initial dictionary cost. No Python row callbacks or new subscriptions are used.
+  Timestamps must lie within the core calendar's validity range; inverse axis
+  padding outside that schedule clamps to its nearest covered session.
+- Changing calendars with `update_axes` requires source-backed figures.
+  Imported `from_spec` figures retain their original projected coordinates and
+  session dictionary; they cannot reproject into a different calendar.
 
 ### Marks
 
@@ -709,7 +784,7 @@ per-layer client subscription, or per-row Python callback is used.
 | Table   | Columns                                                                                                                                                                         |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `marks` | `Layer` int, `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int; typed channel slots                                                                                            |
-| `keys`  | `Kind` int (0 group, 1 category), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` overrides and `Stat_*` display columns |
+| `keys`  | `Kind` int (0 group, 1 category, 2 calendar session), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` overrides and `Stat_*` display columns |
 
 - Slots: `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category ids.
   Slots are reused across layers: width is the maximum per-type channel count
@@ -717,6 +792,11 @@ per-layer client subscription, or per-row Python callback is used.
 - `B0…` hold display values for the `by` columns named/typed in each layer's
   spec. This avoids reserved-name and heterogeneous-type conflicts between
   layers; `Key` preserves the typed value tuple, including nulls.
+- Calendar positional channels carry business nanoseconds; their `wall:<channel>`
+  companions retain raw timestamp words. Kind-2 rows identify `(Layer, Axis)`
+  sessions; `Label` is JSON `[wallStart, wallEndExclusive, businessStart]` with
+  exact decimal strings. `Key` is `calendar:<registered name>:<wallStart>`;
+  `Order` is the wall start. They do not consume trace palette/category slots.
 - Tuple encoding: concatenate each Java type name plus `:`, then `N;` for null,
   or `V<UTF-16-length>:<String.valueOf(value)>;`. Empty tuple is `""`.
   Hash is Guava `murmur3_128().hashUnencodedChars(encoded).asLong()`.
@@ -879,6 +959,10 @@ npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
 ```
 
 For the same bounded streaming smoke, use `--scenario streaming_tick`.
+`calendar_tick` registers the test core calendar and generates trading-minute
+events across lunch breaks, weekends and DST, using exact engine-projected
+coordinates and session shading. It alternates follow and wheel-pause phases
+like `streaming_tick`; the calendar is a test schedule, not an exchange calendar.
 
 `hover_legend` combines ticking group statistics, last labels, extra hover data,
 unified hover and concurrent zoom/pointer movement. For example:

@@ -267,6 +267,8 @@ async function run() {
           let followingFrames = 0;
           let pausedFrames = 0;
           let resumes = 0;
+          let resumedPhase = -1;
+          const streaming = ['streaming_tick', 'calendar_tick'].includes(scenario);
           const observer = new PerformanceObserver(entries => {
             for (const entry of entries.getEntries())
               longTasks.push(entry.duration);
@@ -279,11 +281,13 @@ async function run() {
             gaps.push(now - previous);
             previous = now;
             const elapsed = now - start;
-            const direction = Math.floor(elapsed / 1000) % 2 === 0 ? -1 : 1;
-            const followingPhase = scenario === 'streaming_tick' && elapsed % 1000 < 500;
+            const phase = Math.floor(elapsed / 1000);
+            const direction = phase % 2 === 0 ? -1 : 1;
+            const followingPhase = streaming && elapsed % 1000 < 500;
             if (followingPhase) {
               const button = element.querySelector('[data-testid="toolbar-follow"]');
-              if (button?.getAttribute('aria-pressed') === 'false') {
+              if (resumedPhase !== phase && button?.getAttribute('aria-pressed') === 'false') {
+                resumedPhase = phase;
                 button.click();
                 resumes += 1;
               }
@@ -296,7 +300,7 @@ async function run() {
                 deltaY: direction * 12,
               })
             );
-            if (scenario === 'streaming_tick') {
+            if (streaming) {
               const button = element.querySelector('[data-testid="toolbar-follow"]');
               if (button?.getAttribute('aria-pressed') === 'true') followingFrames += 1;
               else pausedFrames += 1;
@@ -318,7 +322,7 @@ async function run() {
                 raf_max_ms: Math.max(...gaps),
                 long_tasks: longTasks.length,
                 longest_task_ms: longTasks.length ? Math.max(...longTasks) : 0,
-                ...(scenario === 'streaming_tick' ? {
+                ...(streaming ? {
                   following_frames: followingFrames,
                   paused_frames: pausedFrames,
                   resumes,

@@ -1,4 +1,4 @@
-"""Coerce inputs once; engine-owned identities survive source row shifts."""
+"""Own source and imported transport bindings with stable engine identities."""
 
 from __future__ import annotations
 
@@ -66,6 +66,27 @@ class Source:
     style_maps: Mapping[str, Table] = field(default_factory=dict)
     style_columns: Mapping[str, str] = field(default_factory=dict)
     style_map: Table | None = None
+
+
+@dataclass(frozen=True)
+class Imported:
+    """Retain restored transport tables, ownership, and immutable calendar projections."""
+
+    tables: Mapping[str, Table]
+    layer: int
+    resources: Resources
+    calendars: tuple[tuple[str, str], ...] = ()
+
+    def validate_calendar(self, signature: tuple[tuple[str, str], ...]) -> None:
+        """Reject reprojection when the original timestamp source is unavailable."""
+        if signature != self.calendars:
+            raise SonarError(
+                "SOURCE_UNAVAILABLE",
+                "Changing an imported calendar requires the original source",
+            )
+
+
+Binding: TypeAlias = Source | Imported
 
 
 def _static(source: SourceInput, columns: Sequence[str] | None) -> Table:

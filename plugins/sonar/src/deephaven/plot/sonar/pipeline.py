@@ -142,6 +142,19 @@ def resolve_channels(
         names[channel] = name
         axes[name] = definition
     infer_axes(resolved, axes, names)
+    if "calendar" in options or "session_shading" in options:
+        current = axes[names["x"]]
+        axes[names["x"]] = replace(
+            current,
+            options={
+                **current.options,
+                **{
+                    name: cast(Json, options[name])
+                    for name in ("calendar", "session_shading")
+                    if name in options
+                },
+            },
+        )
     properties = {
         key: value
         for key, value in options.items()

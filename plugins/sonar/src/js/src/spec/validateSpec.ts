@@ -1,9 +1,60 @@
 import Ajv from 'ajv/dist/2020';
 import schema from './sonar-spec.json';
-import type { Spec, Channel } from './sonar-spec';
+import type { Spec, Channel, Axis } from './sonar-spec';
 import { validateStreaming } from '../render/StreamingAxis';
+import { axisType } from '../render/AxisScale';
 
 const validate = new Ajv({ strict: true }).compile<Spec>(schema);
+
+/** Require a named calendar and separate exact raw slots for every positional endpoint. */
+function validateCalendar(
+  axis: Axis,
+  channels: Record<string, Channel>,
+  dimension: 'x' | 'y'
+): void {
+  const { calendar, session_shading: shading } = axis.options;
+  if (
+    (shading != null && typeof shading !== 'boolean') ||
+    (shading === true && calendar == null)
+  ) {
+    throw new Error(
+      'INVALID_CALENDAR: session_shading requires a calendar and boolean'
+    );
+  }
+  if (calendar == null) return;
+  if (
+    typeof calendar !== 'string' ||
+    calendar.length === 0 ||
+    !['auto', 'time'].includes(axis.type)
+  ) {
+    throw new Error(
+      'INVALID_CALENDAR: named calendars require absolute time coordinates'
+    );
+  }
+  const names =
+    dimension === 'x'
+      ? ['x', 'x2']
+      : ['y', 'y2', 'open', 'high', 'low', 'close'];
+  for (const name of names) {
+    const channel = channels[name];
+    if (channel !== undefined) {
+      const raw = channels[`wall:${name}`];
+      if (
+        axisType(axis, channel) !== 'time' ||
+        channel.type !== 'i64' ||
+        !/^(java.time.Instant|java.time.ZonedDateTime)$/.test(channel.dtype) ||
+        raw === undefined ||
+        raw.type !== 'i64' ||
+        raw.dtype !== channel.dtype ||
+        raw.slot === channel.slot
+      ) {
+        throw new Error(
+          'INVALID_CALENDAR: missing or incompatible raw wall-clock channel'
+        );
+      }
+    }
+  }
+}
 
 /** Validate the generated wire shape and structural identities before subscribing. */
 export function validateSpec(value: unknown): Spec {
@@ -34,6 +85,10 @@ export function validateSpec(value: unknown): Spec {
         );
       }
       placed.add(id);
+      for (const dimension of ['x', 'y'] as const) {
+        const axis = pane.axes[dimension === 'x' ? layer.x_axis : layer.y_axis];
+        validateCalendar(axis, layer.channels, dimension);
+      }
     }
   }
   if (placed.size !== layers.size) {

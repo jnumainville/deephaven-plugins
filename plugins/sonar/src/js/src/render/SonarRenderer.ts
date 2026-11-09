@@ -1,4 +1,5 @@
 import { getOrThrow } from '@deephaven/utils';
+import { CalendarScale } from './CalendarScale';
 import { updateStreaming, streamingEnabled, windowSpan } from './StreamingAxis';
 import type { KeyIndex } from '../model/KeyIndex';
 import type { ArenaChanges, MarkArena } from '../model/MarkArena';
@@ -48,10 +49,17 @@ export interface ChartAxis {
   readonly visible?: boolean;
   readonly backdrop?: Viewport;
   readonly occlusions?: readonly Viewport[];
+  readonly sessions?: readonly {
+    start: number;
+    end: number;
+    alternate: boolean;
+  }[];
 }
 
 /** Coordinate model and incremental draw orchestration, usable without DOM or GPU. */
 export class SonarRenderer {
+  private calendarRevision = -1;
+
   readonly axes: Map<string, AxisState>;
 
   readonly groups = new Map<string, DrawGroup>();
@@ -146,6 +154,20 @@ export class SonarRenderer {
     }
     const categoriesChanged = this.keyRevision !== this.keys.categoryRevision;
     for (const axis of new Set(this.axes.values())) {
+      if (
+        axis.definition.options.calendar != null &&
+        (this.calendarRevision !== this.keys.calendarRevision || this.initial)
+      ) {
+        const owner = axis.layers[0];
+        if (owner === undefined) {
+          throw new Error('INVALID_CALENDAR: missing coordinate source');
+        }
+        const layer = getOrThrow(this.layers, owner.layer);
+        const name = axis.dimension === 'x' ? layer.x_axis : layer.y_axis;
+        axis.calendar = new CalendarScale(
+          this.keys.calendarEntries(owner.layer, name)
+        );
+      }
       let extent: Extent | undefined;
       let liveExtent: Extent | undefined;
       if (axisType(axis.definition, axis.channel) === 'category') {
@@ -194,8 +216,14 @@ export class SonarRenderer {
         }
       }
       axis.liveExtent = liveExtent;
-      axis.automatic = makeScale(axis.definition, axis.channel, extent);
+      axis.automatic = makeScale(
+        axis.definition,
+        axis.channel,
+        extent,
+        axis.calendar
+      );
     }
+    this.calendarRevision = this.keys.calendarRevision;
     const coordinates = new Map<number, Coordinates>();
     for (const layer of this.layers.values()) {
       const positional = positionChannels(layer);

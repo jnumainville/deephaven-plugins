@@ -157,7 +157,7 @@ export function interactionScene(
               ? model.spec.options.hover_template
               : undefined
           }
-          format={(_axis, value) => value.toString()}
+          format={format}
         />
       </>
     );

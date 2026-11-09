@@ -7,7 +7,8 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from .errors import SonarError
-from .figure import Binding, Figure
+from .figure import Figure
+from .sources import Binding
 from .spec import Axis, Layer, Layout, Pane, Spec
 from .interactions import Handlers
 

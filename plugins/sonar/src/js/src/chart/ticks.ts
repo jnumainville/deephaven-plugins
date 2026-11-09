@@ -1,6 +1,7 @@
 import type { dh } from '@deephaven/jsapi-types';
 import type { ChartAxis, SonarRenderer } from '../render/SonarRenderer';
 import { makeScale, scaleValue } from '../render/AxisScale';
+import { wallValue } from '../render/CalendarScale';
 import type { Scalar } from '../render/values';
 import type { Colorbar } from './Colorbars';
 
@@ -99,7 +100,7 @@ export function axisTicks(
     const value = index * step - origin;
     result.push({
       position: (value - scale.min) / span,
-      label: format(display, scaleValue(scale, value)),
+      label: format(display, wallValue(scale, scaleValue(scale, value))),
     });
   }
   const fitted = fitTicks(result, axis, metrics);
@@ -112,7 +113,7 @@ export function axisTicks(
     const firstTick = fitted[0];
     const context = format(
       { ...axis, options: { ...axis.options, tick_format: 'yyyy-MM-dd z' } },
-      scaleValue(scale, scale.min + firstTick.position * span)
+      wallValue(scale, scaleValue(scale, scale.min + firstTick.position * span))
     );
     fitted[0] = {
       ...firstTick,
@@ -152,8 +153,8 @@ function defaultTickFormat(
         options: { ...axis.options, tick_format: 'yyyy-MM-dd' },
       };
       if (
-        format(dateAxis, scaleValue(scale, scale.min)) !==
-        format(dateAxis, scaleValue(scale, scale.max))
+        format(dateAxis, wallValue(scale, scaleValue(scale, scale.min))) !==
+        format(dateAxis, wallValue(scale, scaleValue(scale, scale.max)))
       ) {
         pattern = `MM-dd ${pattern}`;
       }

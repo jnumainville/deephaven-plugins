@@ -103,7 +103,7 @@ async function open(
               'top-time': {
                 type: 'time',
                 side: 'top',
-                options: { calendar: 'USNYSE' },
+                options: {},
               },
               ...Object.fromEntries(
                 Array.from({ length: 4 }, (_, i) => [
@@ -724,7 +724,7 @@ test('three outward right axes zoom only their bound layers', async ({
     )
   ).toEqual([
     ['bottom', 'linear', null],
-    ['top', 'time', 'USNYSE'],
+    ['top', 'time', null],
   ]);
   const axis = page.locator('[data-sonar-axis="y2"] rect');
   const rect = await axis.boundingBox();

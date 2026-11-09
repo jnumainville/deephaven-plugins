@@ -40,11 +40,27 @@ export function Grid({
     >
       {axes.flatMap(axis => {
         const key = `${axis.pane ?? ''}/${axis.dimension}`;
-        if (primary.has(key)) return [];
+        const grid = !primary.has(key);
         primary.add(key);
         const v = axis.viewport ?? viewport;
         const horizontal = axis.dimension === 'x';
-        const lines = axis.ticks.map(tick => {
+        const sessions = (axis.sessions ?? []).map(session => (
+          <rect
+            key={`${axis.id}/session/${session.start}`}
+            data-testid="sonar-session-band"
+            x={horizontal ? v.x + session.start * v.width : v.x}
+            y={horizontal ? v.y : v.y + (1 - session.end) * v.height}
+            width={
+              horizontal ? (session.end - session.start) * v.width : v.width
+            }
+            height={
+              horizontal ? v.height : (session.end - session.start) * v.height
+            }
+            fill={theme.foreground}
+            fillOpacity={session.alternate ? 0.055 : 0}
+          />
+        ));
+        const lines = (grid ? axis.ticks : []).map(tick => {
           const x = v.x + tick.position * v.width;
           const y = v.y + (1 - tick.position) * v.height;
           return (
@@ -61,7 +77,7 @@ export function Grid({
           );
         });
         if (axis.backdrop === undefined || backdrops.has(axis.pane ?? '')) {
-          return lines;
+          return [...sessions, ...lines];
         }
         backdrops.add(axis.pane ?? '');
         return [
@@ -79,6 +95,7 @@ export function Grid({
             stroke={theme.foreground}
             strokeOpacity={0.25}
           />,
+          ...sessions,
           ...lines,
         ];
       })}

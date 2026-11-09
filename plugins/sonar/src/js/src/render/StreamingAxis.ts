@@ -130,7 +130,12 @@ export function updateStreaming(axis: AxisState, fitted: AxisScale): void {
       automatic = { ...fitted, origin: end, min: -Number(axis.window), max: 0 };
     } else {
       // Fit the live data, not far-away annotation bounds, when following "all".
-      automatic = makeScale(axis.definition, axis.channel, axis.liveExtent);
+      automatic = makeScale(
+        axis.definition,
+        axis.channel,
+        axis.liveExtent,
+        fitted.calendar
+      );
     }
   }
   Object.assign(axis, {

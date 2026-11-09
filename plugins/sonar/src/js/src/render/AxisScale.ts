@@ -1,6 +1,7 @@
 import type { Axis, Channel } from '../spec/sonar-spec';
 import type { Extent } from './BoundsIndex';
 import { relative, type Scalar } from './values';
+import type { CalendarScale } from './CalendarScale';
 
 /** Resolved numeric domain; exact origin subtraction precedes float conversion. */
 export interface AxisScale {
@@ -9,6 +10,7 @@ export interface AxisScale {
   readonly min: number;
   readonly max: number;
   readonly dtype: string;
+  readonly calendar?: CalendarScale;
 }
 
 /** Infer temporal/category scales without depending on coordinate orientation. */
@@ -35,7 +37,8 @@ export function project(
 export function makeScale(
   axis: Axis,
   channel: Channel,
-  extent?: Extent
+  extent?: Extent,
+  calendar?: CalendarScale
 ): AxisScale {
   const type = axisType(axis, channel);
   let bounds = extent ?? (type === 'log' ? [1, 10] : [0, 1]);
@@ -61,7 +64,11 @@ export function makeScale(
           'INVALID_AXIS_RANGE: expected finite numbers or exact integer strings'
         );
       }
-      return channel.type === 'i64' ? BigInt(String(value)) : Number(value);
+      const raw =
+        channel.type === 'i64' ? BigInt(String(value)) : Number(value);
+      return calendar !== undefined && typeof raw === 'bigint'
+        ? calendar.toBusiness(raw)
+        : raw;
     });
     if (
       parsed.some(
@@ -99,7 +106,14 @@ export function makeScale(
       'NUMERIC_RANGE_UNSUPPORTED: axis domain cannot be represented on this GPU'
     );
   }
-  return { type, origin, min, max, dtype: channel.dtype };
+  return {
+    type,
+    origin,
+    min,
+    max,
+    dtype: channel.dtype,
+    ...(calendar === undefined ? {} : { calendar }),
+  };
 }
 
 /** Move or zoom a domain in transformed space without touching mark buffers. */

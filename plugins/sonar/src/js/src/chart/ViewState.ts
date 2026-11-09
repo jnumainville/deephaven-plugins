@@ -1,6 +1,7 @@
 /* eslint-disable no-continue -- Ignore axes absent from or incompatible with the current figure. */
 import type { SonarRenderer } from '../render/SonarRenderer';
 import { scaleValue } from '../render/AxisScale';
+import { wallValue } from '../render/CalendarScale';
 import {
   streamingEnabled,
   updateStreaming,
@@ -190,7 +191,10 @@ export function axisRanges(
         return [
           id,
           [scaleValue(scale, scale.min), scaleValue(scale, scale.max)].map(
-            value => (typeof value === 'bigint' ? String(value) : value)
+            value => {
+              const wall = wallValue(scale, value);
+              return typeof wall === 'bigint' ? String(wall) : wall;
+            }
           ),
         ];
       }

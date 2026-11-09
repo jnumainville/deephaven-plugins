@@ -5,6 +5,7 @@ import type { ChartChrome } from './Axes';
 import { tooltipText } from './HitValues';
 import type { TickFormatter } from './ChartController';
 import { scaleValue } from '../render/AxisScale';
+import { wallValue } from '../render/CalendarScale';
 import { uncovered } from '../render/PaneLayout';
 
 export default function HoverOverlay({
@@ -94,7 +95,7 @@ export default function HoverOverlay({
                 const label =
                   axis.scale.type === 'category'
                     ? axis.categories[Math.round(Number(value))] ?? ''
-                    : format(axis, value);
+                    : format(axis, wallValue(axis.scale, value));
                 return (
                   <text
                     key={axis.id}

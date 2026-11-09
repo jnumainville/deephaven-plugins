@@ -31,7 +31,7 @@ function entry(batch: RowBatch, index: number): KeyEntry {
   const label = column(batch, 'Label')[index];
   const order = column(batch, 'Order')[index];
   if (
-    (kind !== 0 && kind !== 1) ||
+    (kind !== 0 && kind !== 1 && kind !== 2) ||
     typeof layer !== 'number' ||
     layer < 0 ||
     typeof axis !== 'string' ||
@@ -96,6 +96,8 @@ export class KeyIndex {
 
   categoryRevision = 0;
 
+  calendarRevision = 0;
+
   private readonly rows = new Map<number, KeyEntry>();
 
   private readonly entries = new Map<string, Map<number, KeyEntry>>();
@@ -149,6 +151,18 @@ export class KeyIndex {
     });
   }
 
+  /** List immutable core session breakpoints for a layer's named time axis. */
+  calendarEntries(layer: number, axis: string): readonly KeyEntry[] {
+    const values: KeyEntry[] = [];
+    for (const owners of this.entries.values()) {
+      const { value } = owners.values().next();
+      if (value?.kind === 2 && value.layer === layer && value.axis === axis) {
+        values.push(value);
+      }
+    }
+    return values;
+  }
+
   /** Apply only changed dictionary rows while retaining historical slot assignments. */
   apply(update: TableUpdate): void {
     const batches =
@@ -174,6 +188,9 @@ export class KeyIndex {
     const categoriesChanged =
       [...incoming.values()].some(value => value.kind === 1) ||
       [...removed].some(key => this.rows.get(key)?.kind === 1);
+    const calendarsChanged =
+      [...incoming.values()].some(value => value.kind === 2) ||
+      [...removed].some(key => this.rows.get(key)?.kind === 2);
     for (const key of removed) this.remove(key);
     if (update.type === 'delta' && update.shifted !== undefined) {
       for (const key of update.shifted.previous) {
@@ -219,6 +236,7 @@ export class KeyIndex {
       this.revision += 1;
     }
     if (categoriesChanged) this.categoryRevision += 1;
+    if (calendarsChanged) this.calendarRevision += 1;
   }
 
   /** Remove one physical owner without dropping another copy of the same descriptor. */

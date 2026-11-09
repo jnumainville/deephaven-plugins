@@ -15,7 +15,13 @@ from deephaven.update_graph import auto_locking_ctx
 
 from . import formulas as f
 from .sources import Source
-from .spec import Layer, Spec
+from .spec import Axis, Layer, Spec
+from .calendar import (
+    business_expression,
+    calendar_sessions,
+    layer_calendars,
+    session_keys,
+)
 from .mark_transforms import prepare_table
 from .styling import group_styles, has_group_styles, style_column
 from .group_style_options import key_channels
@@ -158,7 +164,12 @@ def _keys(
     )
 
 
-def _prepare(layer: Layer, source: Source, options: Mapping[str, Json]) -> Prepared:
+def _prepare(
+    layer: Layer,
+    source: Source,
+    options: Mapping[str, Json],
+    calendars: Mapping[str, Axis],
+) -> Prepared:
     """Project one source into collision-safe mark slots and dictionaries."""
     prefix = "__sn_"
     while any(name.startswith(prefix) for name in source.table.definition):
@@ -247,9 +258,12 @@ def _prepare(layer: Layer, source: Source, options: Mapping[str, Json]) -> Prepa
             )
             categories.append(channel.slot)
         elif channel.type == "i64":
-            table = table.update_view(
-                f.i64_split(f.scalar(col, channel.dtype), channel.slot)
+            expression = (
+                business_expression(col, channel, calendars[name])
+                if name in calendars
+                else f.scalar(col, channel.dtype)
             )
+            table = table.update_view(f.i64_split(expression, channel.slot))
         else:
             table = table.update_view(f"{channel.slot}={f.as_double(col)}")
     table = table.update_view(
@@ -280,11 +294,33 @@ def _collision_guard(keys: Table) -> Table:
 def build_tables(spec: Spec, sources: Mapping[int, Source]) -> dict[str, Table]:
     """Build the merged transport boundary; all ticking work stays in the engine."""
     with auto_locking_ctx(*(source.table for source in sources.values())):
+        calendars = {layer.id: layer_calendars(spec, layer) for layer in spec.layers}
         prepared = [
-            _prepare(layer, sources[layer.id], spec.options) for layer in spec.layers
+            _prepare(layer, sources[layer.id], spec.options, calendars[layer.id])
+            for layer in spec.layers
         ]
         marks_schema, keys_schema = required_schemas(spec)
-        keys = merge([_align(key, keys_schema) for p in prepared for key in p.keys])
+        schedules: dict[str, Table] = {}
+        calendar_keys = []
+        for pane in spec.panes:
+            for name, axis in pane.axes.items():
+                calendar_name = axis.options.get("calendar")
+                if not calendar_name:
+                    continue
+                label = str(calendar_name)
+                if label not in schedules:
+                    schedules[label] = calendar_sessions(axis)
+                for id in pane.layers:
+                    if id in sources:
+                        calendar_keys.append(
+                            session_keys(schedules[label], id, name, axis)
+                        )
+        keys = merge(
+            [
+                _align(key, keys_schema)
+                for key in [*(key for p in prepared for key in p.keys), *calendar_keys]
+            ]
+        )
         guard = _collision_guard(keys)
         keys = (
             keys.natural_join(guard, on="Id", joins="__sn_checked")

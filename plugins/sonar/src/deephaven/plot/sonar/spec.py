@@ -91,6 +91,8 @@ def axis(
     window: str | float | None = None,
     range_buttons: list[Json] | None = None,
     autorange: Literal["fit", "expand"] = "fit",
+    calendar: str | bool | None = None,
+    session_shading: bool = False,
     **options: Json,
 ) -> Axis:
     """Declare a named axis, with optional client-only streaming viewport controls.
@@ -99,6 +101,8 @@ def axis(
     uses a Deephaven duration string for time axes or a numeric span otherwise;
     it never filters or retains data. ``range_buttons`` selects spans or "all".
     ``autorange="expand"`` retains historical bounds instead of shrinking.
+    ``calendar`` names a registered Deephaven business calendar (or True for
+    the core default). ``session_shading`` distinguishes its open sessions.
     Additional JSON options are preserved in the spec.
     """
     if follow is not False:
@@ -109,6 +113,10 @@ def axis(
         options["range_buttons"] = range_buttons
     if autorange != "fit":
         options["autorange"] = autorange
+    if calendar is not None:
+        options["calendar"] = calendar
+    if session_shading is not False:
+        options["session_shading"] = session_shading
     result = Axis(type, side, options)
     definitions = cast(dict[str, Json], schema()["$defs"])
     try:
@@ -329,4 +337,6 @@ def from_dict(value: dict[str, Json]) -> Spec:
         panes.append(replace(pane, axes=axes))
     result = replace(result, panes=tuple(panes))
     validate_references(result)
-    return result
+    from .calendar import normalize_calendars
+
+    return normalize_calendars(result)

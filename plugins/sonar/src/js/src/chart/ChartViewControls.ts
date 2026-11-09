@@ -5,6 +5,7 @@ import { Selection } from '../render/Selection';
 import { StyleEncoding } from '../render/StyleEncoding';
 import { channelReader } from '../render/values';
 import { navigateScale, scaleValue } from '../render/AxisScale';
+import { wallValue } from '../render/CalendarScale';
 import { positionChannels } from '../render/MarkChannels';
 import { normalized } from './HitValues';
 import {
@@ -317,9 +318,9 @@ export class ChartViewControls {
         return [
           id,
           [low, high].map(t => {
-            const value = scaleValue(
+            const value = wallValue(
               scale,
-              scale.min + t * (scale.max - scale.min)
+              scaleValue(scale, scale.min + t * (scale.max - scale.min))
             );
             return typeof value === 'bigint' ? String(value) : value;
           }),

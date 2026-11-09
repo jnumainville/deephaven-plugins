@@ -74,8 +74,13 @@ export function hitValues(
   );
   const values: Record<string, string | number | null> = {};
   const labels: Record<string, string> = {};
-  for (const [name, channel] of Object.entries(layer.channels)) {
-    const raw = channelReader(arena, channel)(slot);
+  for (const [name, channel] of Object.entries(layer.channels).filter(
+    ([key]) => !key.startsWith('wall:')
+  )) {
+    const raw = channelReader(
+      arena,
+      layer.channels[`wall:${name}`] ?? channel
+    )(slot);
     let dimension = `@${name}`;
     if (name === 'x') dimension = layer.x_axis;
     else if (name === 'y') dimension = layer.y_axis;

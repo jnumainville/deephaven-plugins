@@ -12,6 +12,8 @@ import type { ModelState } from '../src/model/SonarModel';
 import type { RowBatch, ColumnData } from '../src/transport/DeltaSource';
 import type { SonarTheme } from '../src/render/Backend';
 import { splitInteger } from '../src/render/values';
+import { CalendarScale } from '../src/render/CalendarScale';
+import { joinInt64 } from '../src/model/int64';
 import chartStyles from '../src/chart/SonarChart.css?inline';
 import { PerformanceMonitor } from '../src/model/PerformanceMonitor';
 
@@ -34,6 +36,22 @@ export interface SceneOptions {
   styled?: boolean;
   chart?: Record<string, Json>;
   textLabels?: readonly string[];
+  calendarSessions?: readonly (readonly [string, string, string])[];
+}
+
+/** Supply the same immutable inverse-session rows as the core producer. */
+function calendarRows(options: SceneOptions) {
+  return (options.calendarSessions ?? []).map((session, index) => ({
+    kind: 2,
+    layer: 0,
+    axis: 'x',
+    id: BigInt(1000 + index),
+    key: `calendar:${session[0]}`,
+    label: JSON.stringify(session),
+    order: BigInt(session[0]),
+    by: [],
+    styles: {},
+  }));
 }
 
 /** Build production-shaped rows without depending on Jest or a running engine. */
@@ -112,6 +130,32 @@ function batch(
   if (channels.some(channel => channel.slot === 'I0')) {
     columns.set('I0Hi', high);
     columns.set('I0Lo', low);
+  }
+  if (options.calendarSessions !== undefined) {
+    const calendar = new CalendarScale(calendarRows(options));
+    for (const layer of spec.layers) {
+      for (const [name, raw] of Object.entries(layer.channels).filter(([key]) =>
+        key.startsWith('wall:')
+      )) {
+        const projected = layer.channels[name.slice(5)];
+        const hi = columns.get(`${projected.slot}Hi`);
+        const lo = columns.get(`${projected.slot}Lo`);
+        if (hi === undefined || lo === undefined) {
+          throw new Error('Missing fixture calendar coordinate');
+        }
+        const words = Array.from({ length: count }, (_, i) =>
+          splitInteger(calendar.toWall(joinInt64(Number(hi[i]), Number(lo[i]))))
+        );
+        columns.set(
+          `${raw.slot}Hi`,
+          Int32Array.from(words, value => value[0])
+        );
+        columns.set(
+          `${raw.slot}Lo`,
+          Int32Array.from(words, value => value[1])
+        );
+      }
+    }
   }
   return {
     rowKeys: Float64Array.from({ length: count }, (_, i) => start + i),
@@ -211,6 +255,40 @@ export class SceneModel {
         ]),
       },
     });
+    if (options.calendarSessions !== undefined) {
+      const entries = this.spec.layers.flatMap(layer => {
+        const pane = this.spec.panes.find(candidate =>
+          candidate.layers.includes(layer.id)
+        );
+        if (pane === undefined) throw new Error('Missing fixture pane');
+        return Object.entries(pane.axes)
+          .filter(([, axis]) => axis.options.calendar != null)
+          .flatMap(([axis]) =>
+            calendarRows(options).map(entry => ({
+              ...entry,
+              layer: layer.id,
+              axis,
+            }))
+          );
+      });
+      this.keys.apply({
+        type: 'delta',
+        added: {
+          rowKeys: Float64Array.from(entries, (_, i) => groups + i),
+          columns: new Map<string, ColumnData>([
+            ['Kind', Int32Array.from(entries, entry => entry.kind)],
+            ['Layer', Int32Array.from(entries, entry => entry.layer)],
+            ['Axis', entries.map(entry => entry.axis)],
+            ['Id', BigInt64Array.from(entries, entry => entry.id)],
+            ['Key', entries.map(entry => entry.key)],
+            ['Label', entries.map(entry => entry.label)],
+            ['Order', BigInt64Array.from(entries, entry => entry.order)],
+          ]),
+        },
+        modified: { rowKeys: new Float64Array(), columns: new Map() },
+        removed: new Float64Array(),
+      });
+    }
     if (options.textLabels !== undefined) {
       const count = options.textLabels.length;
       this.keys.apply({
