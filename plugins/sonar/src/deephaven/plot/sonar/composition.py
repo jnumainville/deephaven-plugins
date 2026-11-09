@@ -26,6 +26,11 @@ def _tree(figure: Figure, layout: Layout) -> Node:
     """Attach pane descriptors and source bindings to a layout subtree."""
     if layout.kind == "pane":
         pane = next(p for p in figure._spec.panes if p.id == layout.pane)
+        options = dict(pane.options)
+        for name in ("rect", "show_x", "show_y"):
+            if name in figure._spec.options:
+                options.setdefault(name, figure._spec.options[name])
+        pane = replace(pane, options=options)
         layers = {l.id: l for l in figure._spec.layers}
         return Node(
             layout, pane, tuple((layers[i], figure._bindings[i]) for i in pane.layers)
@@ -56,7 +61,12 @@ def _axes(left: dict[str, Axis], right: dict[str, Axis]) -> dict[str, Axis]:
 
 def _overlay(a: Node, b: Node) -> Node:
     """Overlay compatible panes, broadcast leaves, or superimpose whole trees."""
-    if a.pane is not None and b.pane is not None and a.pane.coords == b.pane.coords:
+    if (
+        a.pane is not None
+        and b.pane is not None
+        and a.pane.coords == b.pane.coords
+        and a.pane.options.get("rect") == b.pane.options.get("rect")
+    ):
         pane = replace(a.pane, axes=_axes(a.pane.axes, b.pane.axes))
         return Node(a.layout, pane, a.layers + b.layers)
     if a.pane is not None and b.pane is None and b.layout.kind != "overlay":
@@ -116,7 +126,11 @@ def _emit(tree: Node, figures: Sequence[Figure]) -> Figure:
             layout,
             tuple(panes),
             tuple(layers),
-            dict(figures[0]._spec.options),
+            {
+                name: value
+                for name, value in figures[0]._spec.options.items()
+                if name not in ("rect", "show_x", "show_y")
+            },
             levels,
         ),
         bindings,

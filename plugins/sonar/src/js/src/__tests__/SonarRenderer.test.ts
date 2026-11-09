@@ -185,7 +185,7 @@ it('renders categories from current display order, not hash magnitude or lifetim
   ).toBe(1);
 });
 
-it('rejects future marks/layouts explicitly instead of drawing a misleading partial figure', () => {
+it('rejects future marks and malformed layout branches explicitly', () => {
   const value = spec();
   const arena = new MarkArena(value);
   const backend: jest.Mocked<Backend> = {
@@ -211,5 +211,5 @@ it('rejects future marks/layouts explicitly instead of drawing a misleading part
         index,
         backend
       )
-  ).toThrow('UNSUPPORTED_LAYOUT');
+  ).toThrow('INVALID_LAYOUT');
 });

@@ -1,6 +1,10 @@
 import { createRoot } from 'react-dom/client';
+import { createPortal } from 'react-dom';
 import { SceneModel, type SceneOptions } from './entry';
-import { ChartController } from '../src/chart/ChartController';
+import {
+  ChartController,
+  type TickFormatter,
+} from '../src/chart/ChartController';
 import type { ChartChrome } from '../src/chart/Axes';
 import type { InteractionChrome } from '../src/chart/ChartInteractions';
 import { hitValues } from '../src/chart/HitValues';
@@ -8,14 +12,15 @@ import Legend from '../src/chart/Legend';
 import HoverOverlay from '../src/chart/HoverOverlay';
 import { EventRequests } from '../src/model/EventRequests';
 import styles from '../src/chart/SonarChart.css?inline';
-import Axes from '../src/chart/Axes';
+import Axes, { Grid } from '../src/chart/Axes';
 import ChartTools from '../src/chart/ChartTools';
 import type { ViewState } from '../src/chart/ViewState';
 
 /** Drive real controller hover/legend UI with production-shaped ticking keys and marks. */
 export function interactionScene(
   options: SceneOptions,
-  savedView?: ViewState
+  savedView?: ViewState,
+  format: TickFormatter = (_axis, value) => value.toString()
 ): {
   controller: ChartController;
   model: SceneModel & { events: EventRequests };
@@ -37,6 +42,8 @@ export function interactionScene(
   const stylesheet = document.createElement('style');
   stylesheet.textContent = styles;
   document.head.append(stylesheet);
+  const grid = document.createElement('div');
+  host.append(grid);
   const canvas = document.createElement('canvas');
   host.append(canvas);
   const overlay = document.createElement('div');
@@ -82,6 +89,16 @@ export function interactionScene(
     if (chrome === undefined || interaction === undefined) return;
     root.render(
       <>
+        {createPortal(
+          <Grid
+            axes={chrome.axes}
+            viewport={chrome.viewport}
+            width={chrome.width}
+            height={chrome.height}
+            theme={chrome.theme}
+          />,
+          grid
+        )}
         {model.spec.options.toolbar === true && (
           <>
             <Axes
@@ -148,7 +165,7 @@ export function interactionScene(
     host,
     canvas,
     model,
-    (_axis, value) => value.toString(),
+    format,
     chrome => {
       state.chrome = chrome;
       host.dataset.ready = 'true';
@@ -182,8 +199,21 @@ export function interactionScene(
     point: (slot: number): readonly [number, number] => {
       const { chrome } = state;
       if (chrome === undefined) throw new Error('Chart not ready');
+      const layerId = model.arena.columns.get('Layer')?.[slot];
+      const layer = model.spec.layers.find(
+        value => value.id === Number(layerId)
+      );
+      const pane = model.spec.panes.find(value =>
+        value.layers.includes(Number(layerId))
+      );
+      if (layer === undefined || pane === undefined) {
+        throw new Error('Missing layer');
+      }
+      const chartAxes = chrome.axes
+        .filter(axis => axis.pane === pane.id)
+        .map(axis => ({ ...axis, id: axis.name ?? axis.id }));
       const axes = new Map(
-        chrome.axes.map(axis => [
+        chartAxes.map(axis => [
           axis.id,
           {
             definition: {
@@ -192,7 +222,7 @@ export function interactionScene(
               options: axis.options,
             },
             dimension: axis.dimension,
-            channel: model.spec.layers[0].channels[axis.dimension],
+            channel: layer.channels[axis.dimension],
             layers: [],
             positions: new Map<bigint, number>(),
             labels: axis.categories,
@@ -202,17 +232,18 @@ export function interactionScene(
       );
       const hit = hitValues(
         slot,
-        model.spec.layers[0],
+        layer,
         model.arena,
         model.keys,
         axes,
-        chrome.axes,
+        chartAxes,
         (_axis, value) => value.toString()
       );
       if (hit === undefined) throw new Error('Missing hit');
+      const viewport = chartAxes[0]?.viewport ?? chrome.viewport;
       return [
-        chrome.viewport.x + hit.x * chrome.viewport.width,
-        chrome.viewport.y + (1 - hit.y) * chrome.viewport.height,
+        viewport.x + hit.x * viewport.width,
+        viewport.y + (1 - hit.y) * viewport.height,
       ];
     },
     close: () => {

@@ -3,6 +3,7 @@ import { navigateScale } from '../render/AxisScale';
 import type { NavigationMode } from './ViewState';
 
 export interface PlotBox {
+  pane?: string;
   x0: number;
   y0: number;
   x1: number;
@@ -18,6 +19,7 @@ export class ChartNavigation {
     startX: number;
     startY: number;
     axis?: string;
+    pane: string;
     box?: 'select' | 'zoom';
   };
 
@@ -67,17 +69,22 @@ export class ChartNavigation {
     }
   }
 
-  point(x: number, y: number): { x: number; y: number } | undefined {
+  point(
+    x: number,
+    y: number
+  ): { x: number; y: number; pane: string } | undefined {
     const renderer = this.renderer();
     if (renderer === undefined) return undefined;
     const rect = this.element.getBoundingClientRect();
     const [width, height] = this.size();
-    const viewport = renderer.viewport(width, height);
+    const pane = renderer.paneAt(x - rect.left, y - rect.top, width, height);
+    if (pane === undefined) return undefined;
+    const viewport = renderer.viewport(width, height, pane);
     const px = (x - rect.left - viewport.x) / viewport.width;
     const py = 1 - (y - rect.top - viewport.y) / viewport.height;
     return px < 0 || px > 1 || py < 0 || py > 1 || !Number.isFinite(px + py)
       ? undefined
-      : { x: px, y: py };
+      : { x: px, y: py, pane };
   }
 
   private static chrome(event: Event): boolean {
@@ -103,7 +110,15 @@ export class ChartNavigation {
     const factor = Math.exp(
       Math.max(-1, Math.min(1, event.deltaY * unit * 0.001))
     );
-    this.renderer()?.navigate(point.x, point.y, factor, 0, 0, dimension);
+    this.renderer()?.navigate(
+      point.x,
+      point.y,
+      factor,
+      0,
+      0,
+      dimension,
+      point.pane
+    );
     this.invalidate();
     this.changed();
   };
@@ -124,6 +139,14 @@ export class ChartNavigation {
       return;
     }
     const mode = event.shiftKey && this.selectionEnabled ? 'select' : this.mode;
+    let pane = this.point(event.clientX, event.clientY)?.pane;
+    if (axis !== undefined && event.target instanceof Element) {
+      pane =
+        event.target
+          .closest('[data-sonar-pane]')
+          ?.getAttribute('data-sonar-pane') ?? undefined;
+    }
+    if (pane == null) return;
     this.drag = {
       id: event.pointerId,
       x: event.clientX,
@@ -131,6 +154,7 @@ export class ChartNavigation {
       startX: event.clientX,
       startY: event.clientY,
       axis,
+      pane,
       box: axis === undefined && mode !== 'pan' ? mode : undefined,
     };
     this.element.focus({ preventScroll: true });
@@ -141,7 +165,7 @@ export class ChartNavigation {
     const renderer = this.renderer();
     if (this.drag?.id !== event.pointerId || renderer === undefined) return;
     const [width, height] = this.size();
-    const viewport = renderer.viewport(width, height);
+    const viewport = renderer.viewport(width, height, this.drag.pane);
     if (viewport.width <= 0 || viewport.height <= 0) return;
     if (this.drag.box !== undefined) {
       const box = this.dragBox(event.clientX, event.clientY);
@@ -173,7 +197,9 @@ export class ChartNavigation {
         0,
         1,
         (this.drag.x - event.clientX) / viewport.width,
-        (event.clientY - this.drag.y) / viewport.height
+        (event.clientY - this.drag.y) / viewport.height,
+        undefined,
+        this.drag.pane
       );
     }
     this.drag = { ...this.drag, x: event.clientX, y: event.clientY };
@@ -187,10 +213,11 @@ export class ChartNavigation {
     if (this.drag === undefined) return undefined;
     const rect = this.element.getBoundingClientRect();
     const [width, height] = this.size();
-    const viewport = this.renderer()?.viewport(width, height);
+    const viewport = this.renderer()?.viewport(width, height, this.drag.pane);
     if (viewport === undefined) return undefined;
     const clamp = (value: number): number => Math.max(0, Math.min(1, value));
     return {
+      pane: this.drag.pane,
       x0: clamp((this.drag.startX - rect.left - viewport.x) / viewport.width),
       y0: clamp(
         1 - (this.drag.startY - rect.top - viewport.y) / viewport.height
@@ -231,7 +258,7 @@ export class ChartNavigation {
     }
     const point = this.point(event.clientX, event.clientY);
     if (point !== undefined) this.doubleClick(point);
-    this.renderer()?.reset();
+    this.renderer()?.reset(point?.pane);
     this.invalidate();
     this.changed();
   };

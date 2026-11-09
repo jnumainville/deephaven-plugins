@@ -46,7 +46,11 @@ export function legendState(
       const stats: Record<string, string> = {};
       const requested =
         spec?.options.legend_stats ?? layer?.options.legend_stats ?? [];
-      const axis = renderer.chartAxes().find(a => a.id === layer?.y_axis);
+      const axis = renderer
+        .chartAxes()
+        .find(
+          a => layer !== undefined && a.id === renderer.axisKey(layer.id, 'y')
+        );
       const displayed = Object.entries(entry?.stats ?? {}).filter(
         ([name]) => Array.isArray(requested) && requested.includes(name)
       );
@@ -66,7 +70,9 @@ export function legendState(
         group: groupValues,
         label:
           label === undefined || label === ''
-            ? `Layer ${group.layer + 1}`
+            ? layer?.channels.y?.column ??
+              layer?.channels.high?.column ??
+              `Layer ${group.layer + 1}`
             : label,
         color: `rgba(${rgba
           .slice(0, 3)
@@ -77,7 +83,11 @@ export function legendState(
         last:
           last === undefined
             ? undefined
-            : { y: last.y, label: last.labels.y ?? last.labels.high ?? '' },
+            : {
+                y: last.y,
+                pane: last.pane,
+                label: last.labels.y ?? last.labels.high ?? '',
+              },
       };
     });
 }

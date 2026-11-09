@@ -20,10 +20,12 @@ export { resolveTheme } from '../src/chart/theme';
 
 /** Source parameters for deterministic geometry and precision regression fixtures. */
 export interface SceneOptions {
+  spec?: Spec;
   rows?: number;
   groups?: number;
   point?: boolean;
   origin?: string;
+  integerStep?: string;
   doubleOrigin?: number;
   log?: boolean;
   nullMiddle?: boolean;
@@ -55,7 +57,10 @@ function batch(
       options.rolling === true ? Math.floor(index / groups) : index % perGroup;
     const groupIndex =
       options.rolling === true ? index % groups : Math.floor(index / perGroup);
-    const words = splitInteger(BigInt(options.origin ?? 0) + BigInt(position));
+    const words = splitInteger(
+      BigInt(options.origin ?? 0) +
+        BigInt(position) * BigInt(options.integerStep ?? 1)
+    );
     [high[i], low[i]] = words;
     x[i] = (options.doubleOrigin ?? 0) + position * 0.125;
     y[i] =
@@ -68,15 +73,22 @@ function batch(
     group[i] = BigInt(groupIndex + 1);
   }
   const columns = new Map<string, ColumnData>([
-    ['Layer', new Int32Array(count)],
+    [
+      'Layer',
+      Int32Array.from(
+        { length: count },
+        (_, i) => spec.layers[(start + i) % spec.layers.length].id
+      ),
+    ],
     ['Lod', new Int32Array(count)],
     ['GroupId', group],
     ['RowIdHi', new Int32Array(count)],
     ['RowIdLo', Int32Array.from({ length: count }, (_, i) => start + i)],
     ['F0', y],
   ]);
-  if (spec.layers[0].channels.x.type === 'f64') columns.set('F1', x);
-  else {
+  const channels = spec.layers.flatMap(layer => Object.values(layer.channels));
+  if (channels.some(channel => channel.slot === 'F1')) columns.set('F1', x);
+  if (channels.some(channel => channel.slot === 'I0')) {
     columns.set('I0Hi', high);
     columns.set('I0Lo', low);
   }
@@ -150,6 +162,7 @@ export class SceneModel {
         },
       ],
     };
+    if (options.spec !== undefined) this.spec = validateSpec(options.spec);
     this.arena = new MarkArena(this.spec);
     this.arena.apply({
       type: 'snapshot',

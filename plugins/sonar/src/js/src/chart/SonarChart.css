@@ -201,14 +201,14 @@
   border: 1px solid var(--dh-color-divider, #ddd); border-radius: 4px;
   font: inherit;
 }
-.sonar-legend-items { display: grid; column-gap: 12px; }
+.sonar-legend-items { display: grid; column-gap: 12px; padding: 0 8px; }
 .sonar-legend-header {
   flex-shrink: 0; overflow: hidden; scrollbar-gutter: stable;
   padding: 8px 0 4px;
 }
 .sonar-legend-header-row {
   display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
-  column-gap: 12px; padding: 0 8px; text-align: right;
+  column-gap: 12px; text-align: right;
 }
 .sonar-legend button {
   display: grid;
@@ -216,9 +216,9 @@
   grid-column: 1 / -1;
   align-items: center;
   column-gap: 12px;
-  height: var(--sn-legend-row-height, 40px);
+  height: max(var(--sn-legend-row-height, 40px), 3em);
   width: 100%;
-  padding: 4px 8px;
+  padding: 4px 0;
   border-radius: 4px;
   text-align: left;
   border: 0;
@@ -235,6 +235,7 @@
 .sonar-legend input:focus-visible { outline: 2px solid var(--dh-color-accent-bg, #4c8bf5); outline-offset: -2px; }
 .sonar-legend-swatch { width: 16px; height: 4px; border-radius: 2px; flex-shrink: 0; }
 .sonar-legend-label { min-width: 0; max-width: var(--sn-legend-label-width, 160px); overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.sonar-legend-label-line { display: block; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
 .sonar-legend-stat { display: grid; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .sonar-legend-stat-name { font-size: 0.8em; line-height: 1; text-transform: capitalize; color: var(--sn-legend-muted, color-mix(in srgb, currentColor 60%, transparent)); }
 .sonar-legend-stat-value { line-height: 1.2; }

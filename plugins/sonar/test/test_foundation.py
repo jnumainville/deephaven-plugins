@@ -175,6 +175,31 @@ class FoundationTest(unittest.TestCase):
         self.assertEqual([2.0] * 4, [r["F0"] for r in rows(changed.tables["marks"])])
         self.assertEqual("Pane", changed.spec["panes"][0]["options"]["title"])
 
+    def test_positioned_composition_preserves_rectangles_and_weights(self):
+        """Retain child placement and shared-axis display when emitting a new tree."""
+        a = sn.line(fixture(), "X", "Y")
+        inset = a.update(rect=[0.6, 0.1, 0.3, 0.3], show_x="all")
+        composed = sn.stack(a, inset, heights=[3, 1])
+        self.assertEqual([3, 1], composed.spec["layout"]["weights"])
+        self.assertTrue(composed.spec["layout"]["share_x"])
+        self.assertEqual(
+            [0.6, 0.1, 0.3, 0.3], composed.spec["panes"][1]["options"]["rect"]
+        )
+        self.assertEqual("all", composed.spec["panes"][1]["options"]["show_x"])
+        self.assertNotIn("rect", a.spec["options"])
+        self.assertEqual({"marks", "keys"}, set(composed.tables))
+        overlay = a + inset
+        self.assertEqual("overlay", overlay.spec["layout"]["kind"])
+        self.assertEqual(2, len(overlay.spec["panes"]))
+        self.assertEqual(
+            [0.6, 0.1, 0.3, 0.3], overlay.spec["panes"][1]["options"]["rect"]
+        )
+        for rect in ([0, 0, 0, 1], [0.8, 0, 0.5, 1], [0, 0, 1], [True, 0, 1, 1]):
+            with self.subTest(rect=rect), self.assertRaises(sn.SonarError):
+                a.update(rect=rect)
+        with self.assertRaises(sn.SonarError):
+            a.update(show_x="sometimes")
+
     def test_source_converters(self):
         """Normalize supported static and partitioned sources consistently."""
         values = {"X": [1, 2, 3], "Y": [4.0, 5.0, 6.0]}

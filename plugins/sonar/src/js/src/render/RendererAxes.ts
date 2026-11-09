@@ -1,6 +1,7 @@
 import { getOrThrow } from '@deephaven/utils';
 import type { MarkArena } from '../model/MarkArena';
-import type { Axis, Channel, Spec } from '../spec/sonar-spec';
+import type { Axis, Channel, Layout, Spec } from '../spec/sonar-spec';
+import { paneAxisKey } from './PaneLayout';
 import { BoundsIndex } from './BoundsIndex';
 import { axisType, makeScale, type AxisScale } from './AxisScale';
 import {
@@ -27,8 +28,12 @@ export function rendererAxes(
   arena: MarkArena
 ): Map<string, AxisState> {
   const axes = new Map<string, AxisState>();
-  const definitions = new Map(Object.entries(spec.panes[0].axes));
+  const owners = new Map(
+    spec.panes.flatMap(pane => pane.layers.map(id => [id, pane] as const))
+  );
   for (const layer of spec.layers) {
+    const pane = getOrThrow(owners, layer.id);
+    const definitions = new Map(Object.entries(pane.axes));
     if (!RENDERED_MARKS.has(layer.mark)) {
       throw new Error(`UNSUPPORTED_MARK: ${layer.mark}`);
     }
@@ -49,7 +54,8 @@ export function rendererAxes(
           `AXIS_TYPE_MISMATCH: ${id} needs a compatible category channel`
         );
       }
-      const existing = axes.get(id);
+      const key = paneAxisKey(spec, pane.id, id);
+      const existing = axes.get(key);
       if (
         existing !== undefined &&
         (existing.dimension !== dimension ||
@@ -93,13 +99,16 @@ export function rendererAxes(
           ),
         });
       }
-      axes.set(id, state);
+      axes.set(key, state);
     }
   }
   for (const layer of spec.layers) {
+    const pane = getOrThrow(owners, layer.id);
+    const definitions = new Map(Object.entries(pane.axes));
     for (const dimension of ['x', 'y'] as const) {
       const id = dimension === 'x' ? layer.x_axis : layer.y_axis;
-      if (axes.has(id)) continue;
+      const key = paneAxisKey(spec, pane.id, id);
+      if (axes.has(key)) continue;
       const channel: Channel = {
         column: '',
         slot: '',
@@ -107,7 +116,7 @@ export function rendererAxes(
         dtype: 'double',
       };
       const definition = getOrThrow(definitions, id);
-      axes.set(id, {
+      axes.set(key, {
         definition,
         dimension,
         channel,
@@ -118,5 +127,42 @@ export function rendererAxes(
       });
     }
   }
+  /** Alias compatible shared axes to one state, unioning their source bounds once. */
+  const share = (node: Layout): string[] => {
+    if (node.kind === 'pane') return node.pane === null ? [] : [node.pane];
+    const descendants = node.children.flatMap(share);
+    for (const dimension of ['x', 'y'] as const) {
+      if (!(dimension === 'x' ? node.share_x : node.share_y)) continue;
+      const peers = new Map<string, AxisState>();
+      for (const paneId of descendants) {
+        const pane = spec.panes.find(value => value.id === paneId);
+        if (pane === undefined) throw new Error('INVALID_LAYOUT: missing pane');
+        for (const name of Object.keys(pane.axes)) {
+          const key = paneAxisKey(spec, pane.id, name);
+          const axis = axes.get(key);
+          if (axis === undefined || axis.dimension !== dimension) continue;
+          const signature = JSON.stringify([
+            name,
+            axisType(axis.definition, axis.channel),
+            axis.channel.type,
+            axis.channel.dtype,
+            axis.definition.options.calendar ?? null,
+            axis.definition.options.range ?? null,
+          ]);
+          const peer = peers.get(signature);
+          if (peer === undefined) {
+            peers.set(signature, axis);
+          } else if (peer !== axis) {
+            peer.layers.push(...axis.layers);
+            for (const [id, state] of axes) {
+              if (state === axis) axes.set(id, peer);
+            }
+          }
+        }
+      }
+    }
+    return descendants;
+  };
+  share(spec.layout);
   return axes;
 }

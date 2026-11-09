@@ -73,7 +73,7 @@ export class HoverQueries {
       const channel = layer.channels.x;
       if (channel === undefined) continue;
       const read = channelReader(this.arena, channel);
-      const { positions } = getOrThrow(renderer.axes, layer.x_axis);
+      const { positions } = renderer.layerAxis(layer.id, 'x');
       const index = this.indices.get(id) ?? new XHoverIndex();
       this.indices.set(id, index);
       index
@@ -106,10 +106,16 @@ export class HoverQueries {
           layer,
           this.arena,
           this.keys,
-          renderer.axes,
-          renderer.chartAxes(),
+          new Map([
+            [layer.x_axis, renderer.layerAxis(layer.id, 'x')],
+            [layer.y_axis, renderer.layerAxis(layer.id, 'y')],
+          ]),
+          renderer
+            .chartAxes()
+            .filter(axis => axis.pane === renderer.paneLayers.get(layer.id))
+            .map(axis => ({ ...axis, id: axis.name ?? axis.id })),
           this.format(),
-          renderer.pane
+          renderer.paneLayers.get(layer.id)
         );
   }
 
@@ -135,7 +141,8 @@ export class HoverQueries {
     y: number,
     unified: boolean,
     width: number,
-    height: number
+    height: number,
+    pane?: string
   ): readonly HitResult[] {
     const renderer = this.renderer();
     if (renderer === undefined) return [];
@@ -147,7 +154,10 @@ export class HoverQueries {
     for (const group of renderer.groups.values()) {
       if (renderer.hidden.has(group.id)) continue;
       const layer = getOrThrow(renderer.layers, group.layer);
-      const axis = getOrThrow(renderer.axes, layer.x_axis);
+      if (pane !== undefined && renderer.paneLayers.get(layer.id) !== pane) {
+        continue;
+      }
+      const axis = renderer.layerAxis(layer.id, 'x');
       const scale = axis.manual ?? axis.automatic;
       const target = scaleValue(scale, scale.min + x * (scale.max - scale.min));
       const candidates = this.indices.get(group.id)?.query(target) ?? [];

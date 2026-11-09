@@ -223,7 +223,16 @@ export default function Legend({
                   className="sonar-legend-swatch"
                   style={{ backgroundColor: item.color }}
                 />
-                <span className="sonar-legend-label">{item.label}</span>
+                <span className="sonar-legend-label">
+                  <span className="sonar-legend-label-line">
+                    {size.lines?.get(item.id)?.[0] ?? item.label}
+                  </span>
+                  {size.lines?.get(item.id)?.[1] !== undefined && (
+                    <span className="sonar-legend-label-line">
+                      {size.lines.get(item.id)?.[1]}
+                    </span>
+                  )}
+                </span>
                 {(sharedHeaders
                   ? statNames.map(name => [name, item.stats[name] ?? ''])
                   : Object.entries(item.stats)

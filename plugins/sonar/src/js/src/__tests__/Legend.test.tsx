@@ -1,5 +1,19 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import Legend from '../chart/Legend';
+import { legendLines } from '../chart/useLegendSizing';
+
+it('wraps long labels at words and truncates only after two measured lines', () => {
+  const measure = (text: string): number => text.length * 8;
+  expect(legendLines('Price', 64, measure)).toEqual(['Price']);
+  expect(legendLines('Portfolio return', 80, measure)).toEqual([
+    'Portfolio',
+    'return',
+  ]);
+  expect(legendLines('A strategy with many more words', 80, measure)).toEqual([
+    'A strategy',
+    'with many\u2026',
+  ]);
+});
 
 beforeAll(() => {
   jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(

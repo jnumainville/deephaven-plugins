@@ -1,10 +1,10 @@
 # Sonar
 
 Deephaven-native WebGPU plotting. Python constructs versioned figure specifications
-and two ticking transport tables; the JavaScript plugin renders single-pane
+and two ticking transport tables; the JavaScript plugin renders recursive multi-pane
 Cartesian **line, scatter, bar, area, rect/heatmap, histogram, OHLC/candlestick
 and rule** charts from their deltas. Requires Python 3.10
-or newer and a WebGPU-capable browser. Further marks, recursive layouts, generated
+or newer and a WebGPU-capable browser. Further marks, generated
 LOD, and richer interaction remain later PRs in the [Sonar plan](../../plans/sonar.md).
 
 ```python
@@ -27,14 +27,14 @@ restored = sn.from_spec(figure.spec, figure.tables)
   sequences, and lists of records. Partitioned keys automatically join `by`.
 - `+` / `sn.layer`: overlay; `/` / `sn.stack`: vertical composition;
   `|` / `sn.beside`: horizontal composition. Arbitrary nesting is represented
-  immediately; browser layout arrives separately. Pane overlays broadcast over
+  and weighted nesting render on one canvas. Pane overlays broadcast over
   trees; incompatible shapes/coordinate systems superimpose.
 - `update`, `update_axes`, `update_layers`, and `update_panes` return new values.
   Layer selectors accept an index, mark name, or predicate over a `Layer`.
   `update_layers(kind="line", y="OtherColumn")` rewires source columns.
 - Axis configuration: `x_axis=sn.axis(...)`, `y_axis="volume"` and
-  `update(axes={"volume": {"side": "right"}})`. Axis metadata is preserved;
-  compatible named axes render on any side; calendars and follow behavior
+  `update(axes={"volume": {"side": "right"}})`. Named axes render on any side;
+  compatible shared axes navigate together; calendars and follow behavior
   arrive in later PRs.
 - Styling channels, group maps and ordered group rules are implemented below.
   Hover, legend controls and mark/hover/legend callbacks are implemented below.
@@ -44,6 +44,57 @@ restored = sn.from_spec(figure.spec, figure.tables)
 - `close()` is idempotent and releases this figure's exports. Composed and
   restored figures retain their own references. Client disconnect must not
   close a shared figure.
+
+### Layouts and named axes
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+data = (
+    time_table("PT0.1s")
+    .update(["Price=100 + sin(ii / 10.0)", "Volume=(double)(ii % 100)"])
+    .tail(500)
+)
+price = sn.line(data, "Timestamp", "Price")
+points = sn.scatter(data, "Timestamp", "Price", size=2)
+volume = sn.bar(data, "Timestamp", "Volume")
+dashboard = sn.stack(price + points, volume, heights=[3, 1])
+inset = volume.update(rect=[0.6, 0.1, 0.35, 0.35])
+with_inset = price + inset
+dual_axis = price + sn.bar(data, "Timestamp", "Volume", y_axis="volume").update_axes(
+    "volume", side="right"
+)
+```
+
+- `/` shares compatible x axes by default; `|` keeps axes independent.
+  `sn.stack(..., share_x=False)` and `sn.beside(..., share_y=True)` override
+  these defaults. Sharing requires the same axis name, type, dtype, range
+  and calendar. It unions live bounds and links navigation without adding
+  subscriptions. Time works on either orientation with exact integer origins.
+- `heights=` and `widths=` are positive relative weights.
+  `rect=[x, y, width, height]` uses top-left fractions of the figure's available
+  layout area, not the parent tile. Different rectangles remain separate
+  panes when overlaid, allowing insets.
+- Positioned insets have an opaque theme-matched background and subtle border.
+  Their full tile (including labels) occludes lower marks, gridlines and axes;
+  picking cannot reach hidden marks through the inset. Ordinary superimposed
+  trees remain transparent.
+- Axis tick density adapts to each pane's pixel size and measured font. Labels
+  are thinned rather than overlapped. Default numeric precision follows tick
+  spacing; temporal ticks omit repeated date context, displaying it once when
+  space permits. Timezones and explicit `tick_format` overrides are preserved;
+  hover values retain their full formatting and precision.
+- Shared-axis labels appear at the outer edge by default; `show_x="all"` or
+  `show_y="all"` draws them in each pane. Axes stack outward on their own side.
+  Pane-local side and formatting options remain independent of shared ranges.
+- Hover, box selection, wheel/pan and reset target the pane under the pointer;
+  overlapping panes resolve in drawing order. An axis drag affects that named
+  axis only. Shared-axis range changes propagate, while unshared ranges do not.
+- Layouts share one GPU canvas, model, arena and the same two transport
+  subscriptions. Axes use per-draw transforms, not a fixed-size GPU axis array;
+  there are no public pane, axis or channel-count caps. Device/memory limits
+  still apply. Calendar session transforms remain a later PR.
 
 ### Marks
 
@@ -388,13 +439,14 @@ interactive = sn.line(
   remain visible and dismissible without disabling the chart.
 - PNG captures the current-resolution marks, grid/axes and visible legend
   labels/statistics/swatches/colorbars at device-pixel resolution, respecting
-  label ellipsis, clipping and hidden-group opacity. Toolbars,
+  wrapped legend lines, clipping and hidden-group opacity. Toolbars,
   tooltips and scrollbars are omitted. It is not a screenshot of arbitrary
   host CSS: shadows, complex custom backgrounds and offscreen legend rows
   are not reproduced.
 - Saved dashboard **panel layouts** retain manual axis ranges (including exact
   int64 origins), hidden groups and drag mode. Automatic axes remain automatic;
-  selection/data rows are not serialized. Saving/loading uses the host's
+  selection/data rows are not serialized. Multi-pane axis identities include
+  both pane and local axis name. Saving/loading uses the host's
   `panelState` contract, not local storage or a new table. This does not make
   unsaved IDE panels survive a browser refresh. Embedded component consumers
   can supply `savedView`/`saveView`; they own their persistence boundary.
@@ -430,8 +482,11 @@ Legend styling uses ordinary CSS through `class_names["legend"]`. For example:
 `--sn-legend-item-width` sizes cells in virtualized horizontal legends; smaller
 legends fit each item's label/statistics naturally. Vertical statistics remain
 readable via scrolling when the legend reaches its responsive width limit.
-The default row height is 40px and border color is transparent.
-Labels fit their content up to 160px, then ellipsize; hovering the row shows
+The default minimum row height is 40px (growing with larger fonts) and border
+color is transparent. Ungrouped layers use their y-channel name rather than
+an opaque layer number when no label is supplied.
+Docked labels fit their content up to 160px, then wrap to two measured lines;
+only text beyond the second line is ellipsized. Hovering the row shows
 the full name. `--sn-legend-label-width` changes that limit.
 `--sn-legend-muted` and `--sn-legend-hover-background` override the default
 theme-derived caption and hover colors.
@@ -650,6 +705,8 @@ reconfigure another server.
 additional marks. `styling_tick` exercises ticking numeric color, size, opacity
 and colorbar chrome; `group_style_tick` exercises a unified multi-style ticking
 Table map and automatic group symbols through the installed plugin.
+`layout_tick` builds four panes and five ticking line/scatter/area layers on one
+canvas, with weighted nested stacks, an overlay and shared x ranges.
 `hover_legend` combines ticking group statistics, last labels, extra hover data,
 unified hover and concurrent zoom/pointer movement. For example:
 

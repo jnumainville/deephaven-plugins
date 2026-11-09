@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from importlib.resources import files
 import json
+import math
 import re
 from typing import Literal, cast
 
@@ -158,11 +159,45 @@ def _validate_channels(layer: Layer) -> None:
         slots[channel.slot] = channel
 
 
+def _validate_layout_options(options: dict[str, Json]) -> None:
+    """Validate fractional pane placement and shared-axis label visibility."""
+    rect = options.get("rect")
+    if rect is not None:
+        if (
+            not isinstance(rect, (list, tuple))
+            or len(rect) != 4
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                for value in rect
+            )
+        ):
+            raise SonarError(
+                "INVALID_LAYOUT", "rect requires four finite numeric fractions"
+            )
+        x, y, width, height = cast(list[float], rect)
+        if (
+            x < 0
+            or y < 0
+            or width <= 0
+            or height <= 0
+            or x + width > 1
+            or y + height > 1
+        ):
+            raise SonarError("INVALID_LAYOUT", "rect must fit inside the figure")
+    for name in ("show_x", "show_y"):
+        if name in options and options[name] not in ("all", "outer"):
+            raise SonarError("INVALID_LAYOUT", f"{name} requires all or outer")
+
+
 def validate_references(spec: Spec) -> None:
     """Validate identities and graph references in addition to JSON shape."""
     _unique([p.id for p in spec.panes], "pane ids")
     _unique([layer.id for layer in spec.layers], "layer ids")
     _validate_layers(spec)
+    for options in [spec.options, *(pane.options for pane in spec.panes)]:
+        _validate_layout_options(options)
     pane_ids = {p.id for p in spec.panes}
     seen: list[str] = []
 

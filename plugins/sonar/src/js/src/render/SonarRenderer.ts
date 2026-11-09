@@ -11,7 +11,17 @@ import {
 } from './AxisScale';
 import { MarkSpacing, connectedSlots, positionChannels } from './MarkChannels';
 import { rendererAxes, type AxisState } from './RendererAxes';
-import { rendererViewport, type ChromeMeasurements } from './RendererViewport';
+import {
+  alignSharedViewports,
+  rendererViewport,
+  type ChromeMeasurements,
+} from './RendererViewport';
+import {
+  paneAxisKey,
+  paneLayout,
+  paneOcclusions,
+  uncovered,
+} from './PaneLayout';
 import { GroupStyles } from './GroupStyles';
 import { StyleEncoding, STYLE_NAMES } from './StyleEncoding';
 import type {
@@ -31,6 +41,12 @@ export interface ChartAxis {
   readonly scale: AxisScale;
   readonly categories: readonly string[];
   readonly options: Axis['options'];
+  readonly pane?: string;
+  readonly name?: string;
+  readonly viewport?: Viewport;
+  readonly visible?: boolean;
+  readonly backdrop?: Viewport;
+  readonly occlusions?: readonly Viewport[];
 }
 
 /** Coordinate model and incremental draw orchestration, usable without DOM or GPU. */
@@ -47,6 +63,8 @@ export class SonarRenderer {
 
   selected?: ReadonlySet<number>;
 
+  selectionPane?: string;
+
   chromeMeasurements?: ChromeMeasurements;
 
   readonly assignments: GroupStyles;
@@ -54,6 +72,13 @@ export class SonarRenderer {
   onSync?: (changes: ArenaChanges) => void;
 
   readonly pane: string;
+
+  readonly paneLayers = new Map<number, string>();
+
+  private readonly axisNames = new Map<
+    string,
+    { pane: string; name: string; definition: Axis }
+  >();
 
   private initial = true;
 
@@ -71,15 +96,21 @@ export class SonarRenderer {
     private readonly backend: Backend
   ) {
     this.assignments = new GroupStyles(keys);
-    if (spec.layout.kind !== 'pane' || spec.panes.length !== 1) {
-      throw new Error(
-        'UNSUPPORTED_LAYOUT: recursive pane rendering arrives in PR 9'
-      );
-    }
+    paneLayout(spec, { x: 0, y: 0, width: 1, height: 1 });
     const pane = spec.panes[0];
     this.pane = pane.id;
-    if (pane.coords !== 'cartesian') {
-      throw new Error(`UNSUPPORTED_COORDINATES: ${pane.coords}`);
+    for (const value of spec.panes) {
+      if (value.coords !== 'cartesian') {
+        throw new Error(`UNSUPPORTED_COORDINATES: ${value.coords}`);
+      }
+      value.layers.forEach(id => this.paneLayers.set(id, value.id));
+      Object.entries(value.axes).forEach(([name, definition]) =>
+        this.axisNames.set(paneAxisKey(spec, value.id, name), {
+          pane: value.id,
+          name,
+          definition,
+        })
+      );
     }
     this.layers = new Map(spec.layers.map(layer => [layer.id, layer]));
     this.axes = rendererAxes(spec, arena);
@@ -112,7 +143,7 @@ export class SonarRenderer {
       };
     }
     const categoriesChanged = this.keyRevision !== this.keys.categoryRevision;
-    for (const [id, axis] of this.axes) {
+    for (const axis of new Set(this.axes.values())) {
       let extent: Extent | undefined;
       if (axisType(axis.definition, axis.channel) === 'category') {
         if (categoriesChanged || this.initial) {
@@ -121,7 +152,10 @@ export class SonarRenderer {
             { id: bigint; order: bigint; label: string }
           >();
           for (const layer of axis.layers) {
-            for (const value of this.keys.categoryEntries(layer.layer, id)) {
+            const definition = getOrThrow(this.layers, layer.layer);
+            const name =
+              axis.dimension === 'x' ? definition.x_axis : definition.y_axis;
+            for (const value of this.keys.categoryEntries(layer.layer, name)) {
               entries.set(value.id, value);
             }
           }
@@ -171,11 +205,11 @@ export class SonarRenderer {
         style,
         cellWidth: spacing[0],
         cellHeight: spacing[1],
-        xCategories: getOrThrow(this.axes, layer.x_axis).positions,
-        yCategories: getOrThrow(this.axes, layer.y_axis).positions,
+        xCategories: this.layerAxis(layer.id, 'x').positions,
+        yCategories: this.layerAxis(layer.id, 'y').positions,
       });
     }
-    for (const [id, axis] of this.axes) {
+    for (const axis of new Set(this.axes.values())) {
       if (
         axis.automatic.type === 'category' ||
         axis.automatic.type === 'log' ||
@@ -187,14 +221,14 @@ export class SonarRenderer {
       for (const layer of this.layers.values()) {
         const coordinate = getOrThrow(coordinates, layer.id);
         if (
-          layer.x_axis === id &&
+          this.layerAxis(layer.id, 'x') === axis &&
           ['bar', 'heatmap', 'ohlc', 'candlestick'].includes(layer.mark) &&
           coordinate.horizontal !== true
         ) {
           padding = Math.max(padding, (coordinate.cellWidth ?? 1) * 0.5);
         }
         if (
-          layer.y_axis === id &&
+          this.layerAxis(layer.id, 'y') === axis &&
           (layer.mark === 'heatmap' ||
             (layer.mark === 'bar' && coordinate.horizontal === true))
         ) {
@@ -284,41 +318,202 @@ export class SonarRenderer {
   }
 
   /** Resolve named axes and outward offsets without imposing an axis count limit. */
-  chartAxes(): readonly ChartAxis[] {
-    const offsets = { left: 0, right: 0, top: 0, bottom: 0 };
+  chartAxes(width?: number, height?: number): readonly ChartAxis[] {
+    const offsets = new Map<
+      string,
+      { left: number; right: number; top: number; bottom: number }
+    >();
+    const areas = paneLayout(this.spec, { x: 0, y: 0, width: 1, height: 1 });
     const axes: ChartAxis[] = [];
     for (const [id, value] of this.axes) {
+      const owner = getOrThrow(this.axisNames, id);
+      const lanes = offsets.get(owner.pane) ?? {
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0,
+      };
+      offsets.set(owner.pane, lanes);
       const side =
-        value.definition.side ?? (value.dimension === 'x' ? 'bottom' : 'left');
+        owner.definition.side ?? (value.dimension === 'x' ? 'bottom' : 'left');
       if ((value.dimension === 'x') !== (side === 'top' || side === 'bottom')) {
         throw new Error(
           `INVALID_AXIS_SIDE: ${id} is not compatible with ${side}`
         );
       }
+      const area = getOrThrow(areas, owner.pane);
+      const option = value.dimension === 'x' ? 'show_x' : 'show_y';
+      const pane = this.spec.panes.find(
+        candidate => candidate.id === owner.pane
+      );
+      const all =
+        (pane?.options[option] ?? this.spec.options[option]) === 'all';
+      const hidden =
+        !all &&
+        [...this.axes].some(([otherId, other]) => {
+          if (other !== value || otherId === id) return false;
+          const peer = getOrThrow(
+            areas,
+            getOrThrow(this.axisNames, otherId).pane
+          );
+          if (value.dimension === 'x') {
+            const overlaps =
+              peer.x < area.x + area.width && peer.x + peer.width > area.x;
+            return (
+              overlaps &&
+              (side === 'top'
+                ? peer.y < area.y
+                : peer.y + peer.height > area.y + area.height)
+            );
+          }
+          const overlaps =
+            peer.y < area.y + area.height && peer.y + peer.height > area.y;
+          return (
+            overlaps &&
+            (side === 'left'
+              ? peer.x < area.x
+              : peer.x + peer.width > area.x + area.width)
+          );
+        });
       axes.push({
         id,
+        pane: owner.pane,
+        name: owner.name,
+        visible: !hidden,
         dimension: value.dimension,
         side,
-        offset: offsets[side],
+        offset: lanes[side],
         scale: value.manual ?? value.automatic,
         categories: value.labels,
-        options: value.definition.options,
+        options: owner.definition.options,
       });
-      offsets[side] += side === 'left' || side === 'right' ? 64 : 44;
+      if (!hidden) lanes[side] += side === 'left' || side === 'right' ? 64 : 44;
     }
-    return axes;
+    if (width === undefined || height === undefined) return axes;
+    const viewports = this.viewports(width, height, axes);
+    const tiles = this.paneAreas(width, height);
+    const covers = paneOcclusions(this.spec, tiles);
+    return axes.map(axis => ({
+      ...axis,
+      viewport: getOrThrow(viewports, axis.pane ?? this.pane),
+      backdrop:
+        this.spec.panes.find(pane => pane.id === axis.pane)?.options.rect ===
+        undefined
+          ? undefined
+          : getOrThrow(tiles, axis.pane ?? this.pane),
+      occlusions: covers.get(axis.pane ?? this.pane),
+    }));
   }
 
-  /** Leave CSS-pixel margins for DOM labels; GPU viewports use device pixels. */
-  viewport(width: number, height: number): Viewport {
-    return rendererViewport(
-      this.chartAxes(),
+  /** Resolve one layer's named axes without leaking pane-scoped wire keys to callers. */
+  layerAxis(layer: number, dimension: 'x' | 'y'): AxisState {
+    return getOrThrow(this.axes, this.axisKey(layer, dimension));
+  }
+
+  /** Return stable saved-view and DOM identities for a layer's axis. */
+  axisKey(layer: number, dimension: 'x' | 'y'): string {
+    const value = getOrThrow(this.layers, layer);
+    return paneAxisKey(
+      this.spec,
+      getOrThrow(this.paneLayers, layer),
+      dimension === 'x' ? value.x_axis : value.y_axis
+    );
+  }
+
+  /** Share transforms but keep viewport ownership local to each pane. */
+  axesForPane(pane: string): Map<string, AxisState> {
+    return new Map(
+      [...this.axes]
+        .filter(([id]) => this.axisNames.get(id)?.pane === pane)
+        .map(([id, state]) => [getOrThrow(this.axisNames, id).name, state])
+    );
+  }
+
+  /** Tile all pane rectangles once in figure space, reserving global chrome separately. */
+  viewports(
+    width: number,
+    height: number,
+    axes = this.chartAxes()
+  ): Map<string, Viewport> {
+    if (
+      this.spec.panes.length === 1 &&
+      this.spec.panes[0].options.rect === undefined &&
+      this.spec.options.rect === undefined
+    ) {
+      return new Map([
+        [
+          this.pane,
+          rendererViewport(
+            axes.filter(axis => axis.visible !== false),
+            this.colorbars().length,
+            this.spec.options.legend,
+            width,
+            height,
+            this.chromeMeasurements
+          ),
+        ],
+      ]);
+    }
+    const areas = this.paneAreas(width, height);
+    const plots = new Map(
+      [...areas].map(([pane, area]) => {
+        const local = rendererViewport(
+          axes.filter(axis => axis.pane === pane && axis.visible !== false),
+          0,
+          false,
+          area.width,
+          area.height
+        );
+        return [pane, { ...local, x: local.x + area.x, y: local.y + area.y }];
+      })
+    );
+    alignSharedViewports(areas, plots, axes);
+    return plots;
+  }
+
+  /** Full pane tiles include axis labels so inset backgrounds cover underlying chrome too. */
+  private paneAreas(width: number, height: number): Map<string, Viewport> {
+    const outer = rendererViewport(
+      [],
       this.colorbars().length,
       this.spec.options.legend,
       width,
       height,
       this.chromeMeasurements
     );
+    return paneLayout(this.spec, outer);
+  }
+
+  /** Find the topmost pane at a CSS-pixel point; overlay hit routing follows draw order. */
+  paneAt(
+    x: number,
+    y: number,
+    width: number,
+    height: number
+  ): string | undefined {
+    const plots = this.viewports(width, height);
+    for (const [pane, area] of [...this.paneAreas(width, height)].reverse()) {
+      const v = getOrThrow(plots, pane);
+      if (x >= v.x && x <= v.x + v.width && y >= v.y && y <= v.y + v.height) {
+        return pane;
+      }
+      if (
+        this.spec.panes.find(value => value.id === pane)?.options.rect !==
+          undefined &&
+        x >= area.x &&
+        x <= area.x + area.width &&
+        y >= area.y &&
+        y <= area.y + area.height
+      ) {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  /** Leave CSS-pixel margins for DOM labels; GPU viewports use device pixels. */
+  viewport(width: number, height: number, pane = this.pane): Viewport {
+    return getOrThrow(this.viewports(width, height), pane);
   }
 
   /** Render with resolved transforms; the backend needs no access to the page. */
@@ -328,7 +523,15 @@ export class SonarRenderer {
     pixelRatio: number,
     theme: SonarTheme
   ): void {
-    const viewport = this.viewport(width, height);
+    const viewports = this.viewports(width, height);
+    const covers = paneOcclusions(this.spec, this.paneAreas(width, height));
+    /** Convert layout pixels only at the backend boundary. */
+    const physical = (v: Viewport): Viewport => ({
+      x: v.x * pixelRatio,
+      y: v.y * pixelRatio,
+      width: v.width * pixelRatio,
+      height: v.height * pixelRatio,
+    });
     this.assignments.update(
       this.groups.values(),
       this.spec.options.style_persistent === true
@@ -337,26 +540,32 @@ export class SonarRenderer {
       style.groupSlots = this.assignments.slots;
     }
     const dimOpacity = this.spec.options.legend_dim_opacity;
-    const physical = {
-      x: viewport.x * pixelRatio,
-      y: viewport.y * pixelRatio,
-      width: viewport.width * pixelRatio,
-      height: viewport.height * pixelRatio,
-    };
     this.backend.draw(
       Math.round(width * pixelRatio),
       Math.round(height * pixelRatio),
-      [...this.layers.values()].map(layer => ({
-        layer: layer.id,
-        hidden: this.hidden,
-        highlighted: this.highlighted,
-        dimOpacity: typeof dimOpacity === 'number' ? dimOpacity : 0.3,
-        styleSlots: this.assignments.slots,
-        selected: this.selected,
-        viewport: physical,
-        x: this.scale(layer.x_axis),
-        y: this.scale(layer.y_axis),
-      })),
+      [...this.layers.values()].map(layer => {
+        const pane = getOrThrow(this.paneLayers, layer.id);
+        const viewport = getOrThrow(viewports, pane);
+        const occlusions = getOrThrow(covers, pane);
+        return {
+          layer: layer.id,
+          hidden: this.hidden,
+          highlighted: this.highlighted,
+          dimOpacity: typeof dimOpacity === 'number' ? dimOpacity : 0.3,
+          styleSlots: this.assignments.slots,
+          clips:
+            occlusions.length === 0
+              ? undefined
+              : uncovered(viewport, occlusions).map(physical),
+          selected:
+            this.selectionPane === undefined || this.selectionPane === pane
+              ? this.selected
+              : undefined,
+          viewport: physical(viewport),
+          x: this.scale(this.axisKey(layer.id, 'x')),
+          y: this.scale(this.axisKey(layer.id, 'y')),
+        };
+      }),
       theme,
       pixelRatio
     );
@@ -369,9 +578,12 @@ export class SonarRenderer {
     factor: number,
     dx = 0,
     dy = 0,
-    dimension?: 'x' | 'y'
+    dimension?: 'x' | 'y',
+    pane?: string
   ): void {
-    for (const axis of this.axes.values()) {
+    for (const axis of new Set(
+      pane === undefined ? this.axes.values() : this.axesForPane(pane).values()
+    )) {
       if (dimension !== undefined && axis.dimension !== dimension) continue;
       axis.manual = navigateScale(
         axis.manual ?? axis.automatic,
@@ -383,8 +595,10 @@ export class SonarRenderer {
   }
 
   /** Resume autorange after a double-click; subsequent ticks update the domain again. */
-  reset(): void {
-    for (const axis of this.axes.values()) {
+  reset(pane?: string): void {
+    for (const axis of new Set(
+      pane === undefined ? this.axes.values() : this.axesForPane(pane).values()
+    )) {
       axis.manual = undefined;
     }
   }

@@ -7,6 +7,7 @@ export interface PickDraw {
   readonly geometry: GroupGeometry;
   readonly primitives: number;
   readonly viewport: Viewport;
+  readonly clips?: readonly Viewport[];
 }
 
 /** On-demand integer raster picking shares the exact visible mark shader and buffers. */
@@ -106,7 +107,15 @@ export class GpuPick {
     pass.setScissorRect(Math.floor(x), Math.floor(y), 1, 1);
     for (const draw of draws()) {
       const v = draw.viewport;
-      if (x < v.x || y < v.y || x >= v.x + v.width || y >= v.y + v.height) {
+      if (
+        !(draw.clips ?? [v]).some(
+          clip =>
+            x >= clip.x &&
+            y >= clip.y &&
+            x < clip.x + clip.width &&
+            y < clip.y + clip.height
+        )
+      ) {
         continue;
       }
       pass.setViewport(v.x, v.y, v.width, v.height, 0, 1);

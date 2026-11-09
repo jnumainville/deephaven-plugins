@@ -288,7 +288,19 @@ export class WebGpuBackend implements Backend {
         );
         this.device.queue.writeBuffer(group.uniform, 0, group.data);
         pass.setBindGroup(0, group.binding);
-        group.geometry.draw(pass, primitives);
+        if (layer.clips === undefined) {
+          group.geometry.draw(pass, primitives);
+        } else {
+          for (const clip of layer.clips) {
+            pass.setScissorRect(
+              Math.floor(clip.x),
+              Math.floor(clip.y),
+              Math.min(width - Math.floor(clip.x), Math.ceil(clip.width)),
+              Math.min(height - Math.floor(clip.y), Math.ceil(clip.height))
+            );
+            group.geometry.draw(pass, primitives);
+          }
+        }
       }
     }
     pass.end();
@@ -359,6 +371,7 @@ export class WebGpuBackend implements Backend {
             geometry: group.geometry,
             primitives: new Uint32Array(group.data)[37],
             viewport: frame.viewport,
+            clips: frame.clips,
           });
         }
       }

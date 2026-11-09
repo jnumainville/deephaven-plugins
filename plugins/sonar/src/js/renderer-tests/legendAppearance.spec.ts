@@ -89,8 +89,14 @@ for (const dark of [false, true]) {
     expect(headers).toEqual(values.slice(0, 2));
     const label = rows.nth(1).locator('.sonar-legend-label');
     await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(label.locator('.sonar-legend-label-line')).toHaveCount(2);
+    await expect(
+      label.locator('.sonar-legend-label-line').last()
+    ).toContainText('\u2026');
     expect(
-      await label.evaluate(element => element.scrollWidth > element.clientWidth)
+      await label.evaluate(
+        element => element.scrollWidth <= element.clientWidth + 1
+      )
     ).toBe(true);
     await expect(rows.nth(1)).toHaveAttribute(
       'title',

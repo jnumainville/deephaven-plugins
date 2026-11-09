@@ -93,7 +93,7 @@ export async function exportPng(
   const bounds = element.getBoundingClientRect();
   context.scale(ratio, ratio);
   for (const node of element.querySelectorAll<HTMLElement>(
-    '.sonar-legend, .sonar-legend-header, .sonar-legend-items > button, .sonar-legend-swatch, .sonar-legend-label, .sonar-legend-stat-name, .sonar-legend-stat-value, .sonar-colorbar > span, .sonar-colorbar-ramp'
+    '.sonar-legend, .sonar-legend-header, .sonar-legend-items > button, .sonar-legend-swatch, .sonar-legend-label, .sonar-legend-label-line, .sonar-legend-stat-name, .sonar-legend-stat-value, .sonar-colorbar > span, .sonar-colorbar-ramp'
   )) {
     const rect = node.getBoundingClientRect();
     const style = getComputedStyle(node);

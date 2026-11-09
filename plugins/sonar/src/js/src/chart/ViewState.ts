@@ -108,17 +108,20 @@ export function restoreView(renderer: SonarRenderer, state: ViewState): void {
 
 /** Convert active transformed ranges to exact JSON values for relayout/select events. */
 export function axisRanges(
-  renderer: SonarRenderer
+  renderer: SonarRenderer,
+  pane?: string
 ): Record<string, (number | string)[]> {
   return Object.fromEntries(
-    [...renderer.axes].map(([id, axis]) => {
-      const scale = axis.manual ?? axis.automatic;
-      return [
-        id,
-        [scaleValue(scale, scale.min), scaleValue(scale, scale.max)].map(
-          value => (typeof value === 'bigint' ? String(value) : value)
-        ),
-      ];
-    })
+    [...(pane === undefined ? renderer.axes : renderer.axesForPane(pane))].map(
+      ([id, axis]) => {
+        const scale = axis.manual ?? axis.automatic;
+        return [
+          id,
+          [scaleValue(scale, scale.min), scaleValue(scale, scale.max)].map(
+            value => (typeof value === 'bigint' ? String(value) : value)
+          ),
+        ];
+      }
+    )
   );
 }

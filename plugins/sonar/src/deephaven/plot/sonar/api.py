@@ -102,6 +102,9 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
                 "hover_template",
                 "legend",
                 "render_on",
+                "rect",
+                "show_x",
+                "show_y",
             )
         ):
             mapping[name] = value
@@ -139,6 +142,9 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
             "context_menu",
             "max_fps",
             "render_on",
+            "rect",
+            "show_x",
+            "show_y",
         )
         and not isinstance(value, (Axis, Table))
     }

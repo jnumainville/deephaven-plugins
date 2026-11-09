@@ -61,6 +61,7 @@ export interface LayerFrame {
   readonly x: AxisScale;
   readonly y: AxisScale;
   readonly viewport: Viewport;
+  readonly clips?: readonly Viewport[];
   readonly hidden?: ReadonlySet<string>;
   readonly highlighted?: string;
   readonly dimOpacity?: number;

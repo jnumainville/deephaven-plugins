@@ -17,13 +17,13 @@ export interface LegendItem {
   readonly color: string;
   readonly hidden: boolean;
   readonly stats: Readonly<Record<string, string>>;
-  readonly last?: { y: number; label: string };
+  readonly last?: { y: number; label: string; pane?: string };
 }
 
 export interface InteractionChrome {
   readonly items: readonly LegendItem[];
   readonly hits: readonly HitResult[];
-  readonly pointer?: { x: number; y: number };
+  readonly pointer?: { x: number; y: number; pane?: string };
   readonly loading: boolean;
 }
 
@@ -38,7 +38,7 @@ export class ChartInteractions {
 
   private items: readonly LegendItem[] = [];
 
-  private pointer?: { x: number; y: number };
+  private pointer?: { x: number; y: number; pane?: string };
 
   private client?: { x: number; y: number };
 
@@ -273,7 +273,11 @@ export class ChartInteractions {
         : false);
     if (mode === false) return;
     const rect = this.element.getBoundingClientRect();
-    const pointer = { x: client.x - rect.left, y: client.y - rect.top };
+    const pointer = {
+      x: client.x - rect.left,
+      y: client.y - rect.top,
+      pane: point.pane,
+    };
     const [width, height] = this.size();
     const { generation } = this;
     this.pending = true;
@@ -286,7 +290,8 @@ export class ChartInteractions {
               point.y,
               mode === 'x_unified',
               width,
-              height
+              height,
+              point.pane
             )
           : await this.queries.closest(
               pointer.x,

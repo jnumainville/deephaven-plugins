@@ -72,11 +72,17 @@ export class ChartViewControls {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.send('on_relayout', {
-        pane: renderer.pane,
-        axes: axisRanges(renderer),
-        follow: false,
-      });
+      for (const pane of this.model.spec?.panes ?? []) {
+        this.send(
+          'on_relayout',
+          {
+            pane: pane.id,
+            axes: axisRanges(renderer, pane.id),
+            follow: false,
+          },
+          pane.id
+        );
+      }
     }, 250);
   };
 
@@ -109,8 +115,8 @@ export class ChartViewControls {
   }
 
   /** Emit one plot double-click callback per participating layer. */
-  doubleClick = (point: { x: number; y: number }): void => {
-    this.send('on_double_click', point);
+  doubleClick = (point: { x: number; y: number; pane?: string }): void => {
+    this.send('on_double_click', point, point.pane);
   };
 
   /** Render a captured box, then select semantic rows or zoom the participating axes. */
@@ -125,7 +131,8 @@ export class ChartViewControls {
     if (box === undefined) return;
     const viewport = renderer.viewport(
       this.element.clientWidth,
-      this.element.clientHeight
+      this.element.clientHeight,
+      box.pane
     );
     const minX = Math.min(box.x0, box.x1);
     const maxX = Math.max(box.x0, box.x1);
@@ -143,7 +150,9 @@ export class ChartViewControls {
     }
     if (mode === 'zoom') {
       if (maxX <= minX || maxY <= minY) return;
-      for (const axis of renderer.axes.values()) {
+      for (const axis of new Set(
+        renderer.axesForPane(box.pane ?? renderer.pane).values()
+      )) {
         const low = axis.dimension === 'x' ? minX : minY;
         const high = axis.dimension === 'x' ? maxX : maxY;
         const scale = axis.manual ?? axis.automatic;
@@ -169,9 +178,12 @@ export class ChartViewControls {
       if (renderer.hidden.has(group.id)) continue;
       const layer = renderer.layers.get(group.layer);
       if (layer === undefined) continue;
+      if (renderer.paneLayers.get(layer.id) !== (box.pane ?? renderer.pane)) {
+        continue;
+      }
       const channels = positionChannels(layer);
-      const xAxis = renderer.axes.get(layer.x_axis);
-      const yAxis = renderer.axes.get(layer.y_axis);
+      const xAxis = renderer.layerAxis(layer.id, 'x');
+      const yAxis = renderer.layerAxis(layer.id, 'y');
       if (
         channels.x === undefined ||
         channels.y === undefined ||
@@ -217,6 +229,7 @@ export class ChartViewControls {
     }
     this.selection.set(arena, slots);
     renderer.selected = this.selection.slots;
+    renderer.selectionPane = box.pane ?? renderer.pane;
     for (const layer of renderer.layers.values()) {
       if (!renderer.styles.has(layer.id)) {
         renderer.styles.set(
@@ -226,7 +239,7 @@ export class ChartViewControls {
       }
     }
     const ranges = Object.fromEntries(
-      [...renderer.axes].map(([id, axis]) => {
+      [...renderer.axesForPane(box.pane ?? renderer.pane)].map(([id, axis]) => {
         const scale = axis.manual ?? axis.automatic;
         const low = axis.dimension === 'x' ? minX : minY;
         const high = axis.dimension === 'x' ? maxX : maxY;
@@ -242,11 +255,15 @@ export class ChartViewControls {
         ];
       })
     );
-    this.send('on_select', {
-      pane: renderer.pane,
-      ranges,
-      layers: [...counts.values()],
-    });
+    this.send(
+      'on_select',
+      {
+        pane: box.pane ?? renderer.pane,
+        ranges,
+        layers: [...counts.values()],
+      },
+      box.pane ?? renderer.pane
+    );
     this.invalidate(true);
   };
 
@@ -256,14 +273,24 @@ export class ChartViewControls {
     this.navigation.cancel();
     this.selection.clear();
     const renderer = this.renderer();
-    if (renderer !== undefined) renderer.selected = undefined;
-    this.send('on_deselect', { pane: renderer?.pane ?? 'p0' });
+    const pane = renderer?.selectionPane ?? renderer?.pane ?? 'p0';
+    if (renderer !== undefined) {
+      renderer.selected = undefined;
+      renderer.selectionPane = undefined;
+    }
+    this.send('on_deselect', { pane }, pane);
     this.invalidate();
   }
 
   /** Route callbacks only to layers that actually registered the event. */
-  private send(name: string, payload: unknown): void {
+  private send(name: string, payload: unknown, pane?: string): void {
     for (const layer of this.model.spec?.layers ?? []) {
+      if (
+        pane !== undefined &&
+        this.renderer()?.paneLayers.get(layer.id) !== pane
+      ) {
+        continue;
+      }
       if (
         !Array.isArray(layer.options.events) ||
         !layer.options.events.includes(name)

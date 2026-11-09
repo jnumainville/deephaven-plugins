@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from importlib.metadata import version
 
 if TYPE_CHECKING:
+    from deephaven.table import Table
     from deephaven.plot.sonar import Figure
 
 
@@ -30,6 +31,7 @@ def parse_args() -> argparse.Namespace:
             "styling_tick",
             "group_style_tick",
             "hover_legend",
+            "layout_tick",
         ],
         default="line_by",
     )
@@ -155,6 +157,13 @@ def build_figure(args: argparse.Namespace) -> Figure:
             style_map=mapping,
             by_style=["color", "symbol"],
         )
+    return _interactive_figure(source, args)
+
+
+def _interactive_figure(source: Table, args: argparse.Namespace) -> Figure:
+    """Build raw-mark interaction and recursive-layout benchmark workloads."""
+    import deephaven.plot.sonar as sn
+
     if args.scenario == "hover_legend":
         return sn.line(
             source,
@@ -168,6 +177,12 @@ def build_figure(args: argparse.Namespace) -> Figure:
             crosshair=True,
             last_value_labels=True,
         )
+    if args.scenario == "layout_tick":
+        line = sn.line(source, "X", "Y", by="Trace", row_id="RowId", hover="x_unified")
+        points = sn.scatter(source, "X", "Y", by="Trace", row_id="RowId", size=2)
+        area = sn.area(source, "X", "Y", by="Trace", row_id="RowId")
+        overlay = line.update_layers(color="tomato") + points
+        return sn.stack((line | points) / overlay, area, heights=[3, 1])
     constructor = sn.scatter if args.scenario == "scatter_1m" else sn.line
     return constructor(source, x="X", y="Y", by="Trace", row_id="RowId")
 

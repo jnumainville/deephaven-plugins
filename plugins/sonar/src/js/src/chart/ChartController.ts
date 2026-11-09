@@ -68,6 +68,10 @@ export class ChartController {
 
   private chromeSignature = '';
 
+  private readonly tickContext = document
+    .createElement('canvas')
+    .getContext('2d');
+
   private readonly navigation: ChartNavigation;
 
   readonly interactions: ChartInteractions;
@@ -304,10 +308,23 @@ export class ChartController {
         ...this.theme,
         background: [0, 0, 0, 0],
       });
-      const axes = this.renderer.chartAxes().map(axis => ({
-        ...axis,
-        ticks: axisTicks(axis, this.format),
-      }));
+      assertNotNull(this.tickContext, 'TICK_MEASUREMENT_UNAVAILABLE');
+      const { tickContext } = this;
+      tickContext.font = this.theme.font;
+      const textHeight = tickContext.measureText('Mg');
+      const axes = this.renderer
+        .chartAxes(this.width, this.height)
+        .map(axis => ({
+          ...axis,
+          ticks: axisTicks(axis, this.format, {
+            measure: text => tickContext.measureText(text).width,
+            height: Math.max(
+              12,
+              textHeight.actualBoundingBoxAscent +
+                textHeight.actualBoundingBoxDescent
+            ),
+          }),
+        }));
       const viewport = this.renderer.viewport(this.width, this.height);
       const colorbars = colorbarChrome(this.renderer, this.format);
       this.interactions.frame(this.theme);
@@ -316,7 +333,16 @@ export class ChartController {
         height,
         viewport,
         theme: this.theme,
-        axes: axes.map(axis => [axis.id, axis.side, axis.offset, axis.ticks]),
+        axes: axes.map(axis => [
+          axis.id,
+          axis.side,
+          axis.offset,
+          axis.ticks,
+          axis.viewport,
+          axis.visible,
+          axis.backdrop,
+          axis.occlusions,
+        ]),
         colorbars,
       });
       if (signature !== this.chromeSignature) {
