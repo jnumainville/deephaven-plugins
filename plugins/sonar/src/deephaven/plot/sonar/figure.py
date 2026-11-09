@@ -21,6 +21,7 @@ from .style_channels import STYLE_CHANNELS
 from .group_style_options import group_metadata, normalize_group_options
 from .interactions import Handlers, validate_options
 from .calendar import calendar_signature
+from .lod import algorithm
 
 Selector = int | str | Callable[[Layer], bool] | None
 
@@ -48,10 +49,8 @@ class Figure:
         """Validate and detach the spec while retaining shared source bindings."""
         self._spec = from_dict(to_dict(spec))
         self._bindings = dict(bindings)
-        self._validate_calendar_bindings(self._spec)
+        self._validate_bindings(self._spec)
         validate_options(self._spec.options)
-        for layer in self._spec.layers:
-            validate_options(layer.options)
         self._handlers = dict(handlers or {})
         self._resources = Resources()
         self._tables: dict[str, Table] | None = None
@@ -67,10 +66,8 @@ class Figure:
     def spec(self, value: dict[str, Json]) -> None:
         """Replace the spec after validating it against available source bindings."""
         replacement = from_dict(value)
-        self._validate_calendar_bindings(replacement)
+        self._validate_bindings(replacement)
         validate_options(replacement.options)
-        for layer in replacement.layers:
-            validate_options(layer.options)
         if not {l.id for l in replacement.layers}.issubset(self._bindings):
             raise SonarError(
                 "INVALID_SPEC", "Replacement spec references unavailable layers"
@@ -80,9 +77,11 @@ class Figure:
             self._spec = replacement
             self._tables = None
 
-    def _validate_calendar_bindings(self, spec: Spec) -> None:
-        """Require original sources when a calendar projection changes."""
+    def _validate_bindings(self, spec: Spec) -> None:
+        """Validate layer options and require sources for changed calendar projections."""
         for layer in spec.layers:
+            validate_options(layer.options)
+            algorithm(layer)
             binding = self._bindings.get(layer.id)
             if isinstance(binding, Imported):
                 binding.validate_calendar(calendar_signature(spec, layer))

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 /** Reject incomparable runs; gate startup, CPU cost and achieved ingestion throughput. */
 export function compare(baseline, candidate, tolerance = 0.2) {
+  const defaults = { heap: '2g', max_raw_rows: 100000 };
   if (baseline.version !== 2 || candidate.version !== 2) {
     throw new Error('INCOMPARABLE_BENCHMARK: expected version 2 measurements');
   }
@@ -16,8 +17,13 @@ export function compare(baseline, candidate, tolerance = 0.2) {
     'seconds',
     'software',
     'interval',
+    'heap',
+    'max_raw_rows',
   ]) {
-    if (baseline.workload[key] !== candidate.workload[key]) {
+    if (
+      (baseline.workload[key] ?? defaults[key]) !==
+      (candidate.workload[key] ?? defaults[key])
+    ) {
       throw new Error(`INCOMPARABLE_BENCHMARK: workload ${key} differs`);
     }
   }
@@ -76,7 +82,7 @@ export function compare(baseline, candidate, tolerance = 0.2) {
   return { passed: changes.every(change => change.passed), tolerance, changes };
 }
 
-/** Gate exact PR4 workloads; smaller or software runs cannot certify hardware targets. */
+/** Gate exact hardware workloads; incomplete LOD refinement cannot certify PR13. */
 export function assertTargets(result) {
   const { workload, metrics, startup, environment } = result;
   if (
@@ -84,6 +90,48 @@ export function assertTargets(result) {
     /swiftshader|llvmpipe|software/i.test(JSON.stringify(environment.adapter))
   ) {
     throw new Error('HARDWARE_GPU_REQUIRED: targets cannot pass on software');
+  }
+  if (
+    workload.scenario === 'zoom_lod' &&
+    workload.rows === 50000000 &&
+    workload.groups === 1 &&
+    workload.rate === 1000 &&
+    workload.seconds >= 10
+  ) {
+    const { interaction } = result;
+    const levels = interaction?.lod_levels;
+    if (
+      result.errors?.length !== 0 ||
+      metrics.lod?.source_rows !== 50000000 ||
+      !Array.isArray(levels) ||
+      !levels.includes(0) ||
+      !levels.some(level => level > 0) ||
+      !Number.isSafeInteger(workload.max_raw_rows) ||
+      workload.max_raw_rows < 1 ||
+      !Number.isFinite(interaction.raw_max_resident_rows) ||
+      interaction.raw_max_resident_rows <= 0 ||
+      interaction.raw_max_resident_rows > workload.max_raw_rows ||
+      !Number.isFinite(interaction.raf_max_ms) ||
+      interaction.raf_max_ms > 1000 / 60 ||
+      !Number.isFinite(metrics.fps) ||
+      metrics.fps < 60 ||
+      levels.some(level => {
+        const stats = interaction.lod_by_level?.[level];
+        return (
+          stats === undefined ||
+          !Number.isFinite(stats.frames) ||
+          stats.frames < 2 ||
+          !Number.isFinite(stats.elapsed_ms) ||
+          stats.elapsed_ms <= 0 ||
+          (stats.frames * 1000) / stats.elapsed_ms < 60
+        );
+      })
+    ) {
+      throw new Error(
+        'BENCHMARK_TARGET_FAILED: LOD requires bounded raw refinement, 60 completed fps at every observed level and no rAF gap above 1/60 s'
+      );
+    }
+    return;
   }
   if (
     workload.scenario === 'scatter_1m' &&
@@ -109,7 +157,7 @@ export function assertTargets(result) {
     workload.rate !== 100000
   ) {
     throw new Error(
-      'INVALID_TARGET_WORKLOAD: expected 10M/200-group/100k-rate line_by or static 1M scatter'
+      'INVALID_TARGET_WORKLOAD: expected 10M/200-group/100k-rate line_by, static 1M scatter or 50M/1-group/1k-rate zoom_lod for >=10 s'
     );
   }
   const cpu = metrics.stages.cpu_frame?.mean_ms;

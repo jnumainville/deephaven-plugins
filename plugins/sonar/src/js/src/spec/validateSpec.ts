@@ -3,6 +3,7 @@ import schema from './sonar-spec.json';
 import type { Spec, Channel, Axis } from './sonar-spec';
 import { validateStreaming } from '../render/StreamingAxis';
 import { axisType } from '../render/AxisScale';
+import { validateLod } from '../model/LodMetadata';
 
 const validate = new Ajv({ strict: true }).compile<Spec>(schema);
 
@@ -132,6 +133,7 @@ export function validateSpec(value: unknown): Spec {
   }
   const prefixes = { f64: 'F', i64: 'I', cat: 'C' };
   for (const layer of value.layers) {
+    validateLod(layer, value.levels);
     if (
       !layer.mark ||
       Object.keys(layer.channels).length === 0 ||

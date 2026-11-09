@@ -85,8 +85,12 @@ export function cellSpacing(
   const values = new Set<Scalar>();
   for (const id of arena.groupIds()) {
     const [layerText, level, group] = id.split('/');
-    if (Number(layerText) !== layer.id || level !== '0') continue;
-    for (const slot of arena.groupSlots(layer.id, BigInt(group))) {
+    if (Number(layerText) !== layer.id) continue;
+    for (const slot of arena.groupSlots(
+      layer.id,
+      BigInt(group),
+      Number(level)
+    )) {
       const value = read(slot);
       if (
         value !== NULL_LONG &&

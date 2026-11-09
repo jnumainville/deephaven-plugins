@@ -12,7 +12,7 @@ export class BoundsIndex {
 
   private initialized = false;
 
-  /** Track one layer/channel; inactive slots and nonzero LOD rows are excluded. */
+  /** Track one layer/channel across whichever level the server currently delivers. */
   constructor(
     private readonly arena: MarkArena,
     private readonly layer: number,
@@ -50,17 +50,12 @@ export class BoundsIndex {
     }
     const read = channelReader(this.arena, this.channel);
     const layers = getOrThrow(this.arena.columns, 'Layer');
-    const levels = getOrThrow(this.arena.columns, 'Lod');
     for (const block of touched) {
       let minimum: Scalar | undefined;
       let maximum: Scalar | undefined;
       const end = Math.min(this.arena.active.length, (block + 1) * BLOCK_SIZE);
       for (let slot = block * BLOCK_SIZE; slot < end; slot += 1) {
-        if (
-          !this.arena.active[slot] ||
-          layers[slot] !== this.layer ||
-          levels[slot] !== 0
-        ) {
+        if (!this.arena.active[slot] || layers[slot] !== this.layer) {
           continue;
         }
         const value = read(slot);

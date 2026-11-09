@@ -6,6 +6,7 @@ import {
   type TableUpdate,
 } from '../transport/DeltaSource';
 import { remapRows } from './remapRows';
+import { sourceSummary, type SourceSummary } from './LodMetadata';
 
 /** One active group/category descriptor; raw encoded keys retain typed values. */
 export interface KeyEntry {
@@ -19,6 +20,7 @@ export interface KeyEntry {
   readonly by: readonly (string | null)[];
   readonly styles: Readonly<Record<string, string | number>>;
   readonly stats?: Readonly<Record<string, string>>;
+  readonly source?: SourceSummary;
 }
 
 /** Decode a dictionary row, rejecting invalid metadata rather than hiding it. */
@@ -31,7 +33,7 @@ function entry(batch: RowBatch, index: number): KeyEntry {
   const label = column(batch, 'Label')[index];
   const order = column(batch, 'Order')[index];
   if (
-    (kind !== 0 && kind !== 1 && kind !== 2) ||
+    (kind !== 0 && kind !== 1 && kind !== 2 && kind !== 3) ||
     typeof layer !== 'number' ||
     layer < 0 ||
     typeof axis !== 'string' ||
@@ -80,7 +82,19 @@ function entry(batch: RowBatch, index: number): KeyEntry {
       stats[name.slice(5)] = value;
     }
   }
-  return { kind, layer, axis, id, key, label, order, by, styles, stats };
+  return {
+    kind,
+    layer,
+    axis,
+    id,
+    key,
+    label,
+    order,
+    by,
+    styles,
+    stats,
+    ...(kind === 3 ? { source: sourceSummary(label) } : {}),
+  };
 }
 
 /** Address one layer/axis descriptor independently of physical dictionary row keys. */
@@ -107,6 +121,13 @@ export class KeyIndex {
   private readonly palettes = new Map<bigint, number>();
 
   private readonly categories = new Map<string, Map<bigint, number>>();
+
+  private readonly summaries = new Map<number, SourceSummary>();
+
+  /** Read live whole-source bounds in constant time, independently of visible marks. */
+  source(layer: number): SourceSummary | undefined {
+    return this.summaries.get(layer);
+  }
 
   /** Count active dictionary rows, not historical palette assignments. */
   get size(): number {
@@ -226,6 +247,9 @@ export class KeyIndex {
       }
       owners.set(key, value);
       this.rows.set(key, value);
+      if (value.source !== undefined) {
+        this.summaries.set(value.layer, value.source);
+      }
     }
     if (
       update.type === 'snapshot' ||
@@ -248,5 +272,6 @@ export class KeyIndex {
     owners.delete(key);
     if (owners.size === 0) this.entries.delete(id);
     this.rows.delete(key);
+    if (value.kind === 3) this.summaries.delete(value.layer);
   }
 }

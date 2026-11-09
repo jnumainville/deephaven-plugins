@@ -41,7 +41,10 @@ test('gates both startup boundaries at the exact tolerance and rejects missing t
     assert.equal(compare(baseline, candidate).passed, false);
     for (const value of [null, undefined, NaN, -1]) {
       candidate.startup[metric] = value;
-      assert.throws(() => compare(baseline, candidate), /MISSING_BENCHMARK_METRIC/);
+      assert.throws(
+        () => compare(baseline, candidate),
+        /MISSING_BENCHMARK_METRIC/
+      );
     }
   }
 });
@@ -145,6 +148,77 @@ test('absolute hardware gates reject proxy workloads and exact threshold failure
         ...scatter,
         startup: { figure_open_to_completed_ms: 500 },
       }),
+    /TARGET_FAILED/
+  );
+});
+
+test('compares heap and raw budgets while accepting historical default workloads', () => {
+  const baseline = result();
+  const candidate = result();
+  candidate.workload.heap = '2g';
+  candidate.workload.max_raw_rows = 100000;
+  assert.equal(compare(baseline, candidate).passed, true);
+  candidate.workload.max_raw_rows = 5000;
+  assert.throws(() => compare(baseline, candidate), /INCOMPARABLE/);
+  candidate.workload.max_raw_rows = 100000;
+  candidate.workload.heap = '24g';
+  assert.throws(() => compare(baseline, candidate), /INCOMPARABLE/);
+});
+
+test('LOD certification rejects coarse-only runs, raw overflow and transition stalls', () => {
+  const native = {
+    ...result(),
+    environment: { adapter: { vendor: 'apple', architecture: 'metal-3' } },
+    workload: {
+      ...result().workload,
+      scenario: 'zoom_lod',
+      rows: 50000000,
+      groups: 1,
+      rate: 1000,
+      software: false,
+      max_raw_rows: 5000,
+    },
+    errors: [],
+    metrics: { ...result().metrics, fps: 60, lod: { source_rows: 50000000 } },
+    interaction: {
+      lod_levels: [0, 2],
+      raw_max_resident_rows: 5000,
+      raf_max_ms: 1000 / 60,
+      lod_by_level: {
+        0: { frames: 60, elapsed_ms: 1000 },
+        2: { frames: 120, elapsed_ms: 2000 },
+      },
+    },
+  };
+  assert.doesNotThrow(() => assertTargets(native));
+  for (const interaction of [
+    { ...native.interaction, lod_levels: [2] },
+    { ...native.interaction, raw_max_resident_rows: 5001 },
+    { ...native.interaction, raf_max_ms: 1000 / 60 + 0.01 },
+    {
+      ...native.interaction,
+      lod_by_level: {
+        0: { frames: 59, elapsed_ms: 1000 },
+        2: { frames: 120, elapsed_ms: 2000 },
+      },
+    },
+    { ...native.interaction, lod_by_level: {} },
+  ]) {
+    assert.throws(
+      () => assertTargets({ ...native, interaction }),
+      /TARGET_FAILED/
+    );
+  }
+  assert.throws(
+    () =>
+      assertTargets({
+        ...native,
+        workload: { ...native.workload, rows: 5000000 },
+      }),
+    /INVALID_TARGET_WORKLOAD/
+  );
+  assert.throws(
+    () => assertTargets({ ...native, errors: ['failed export'] }),
     /TARGET_FAILED/
   );
 });

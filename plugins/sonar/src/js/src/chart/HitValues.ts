@@ -14,6 +14,7 @@ import type { AxisState } from '../render/RendererAxes';
 import type { TickFormatter } from './ChartController';
 import type { ChartAxis } from '../render/SonarRenderer';
 import { positionChannels } from '../render/MarkChannels';
+import { wallValue } from '../render/CalendarScale';
 
 export interface HitResult {
   readonly pane: string;
@@ -74,13 +75,23 @@ export function hitValues(
   );
   const values: Record<string, string | number | null> = {};
   const labels: Record<string, string> = {};
+  const level = Number(getOrThrow(arena.columns, 'Lod')[slot]);
+  if (level > 0) {
+    values.lod = level;
+    labels.lod = String(level);
+  }
   for (const [name, channel] of Object.entries(layer.channels).filter(
-    ([key]) => !key.startsWith('wall:')
+    ([key]) =>
+      !key.startsWith('wall:') && (level > 0 || !key.startsWith('lod:'))
   )) {
-    const raw = channelReader(
+    let raw = channelReader(
       arena,
       layer.channels[`wall:${name}`] ?? channel
     )(slot);
+    if (name === 'lod:start' || name === 'lod:end') {
+      const axis = getOrThrow(axes, layer.x_axis);
+      raw = wallValue(axis.manual ?? axis.automatic, raw);
+    }
     let dimension = `@${name}`;
     if (name === 'x') dimension = layer.x_axis;
     else if (name === 'y') dimension = layer.y_axis;
@@ -94,7 +105,9 @@ export function hitValues(
     } else if (channel.type === 'cat') {
       value = keys.category(layer.id, dimension, BigInt(raw))?.label ?? null;
     }
-    const key = name.startsWith('hover:') ? name.slice(6) : name;
+    let key = name;
+    if (name.startsWith('hover:')) key = name.slice(6);
+    else if (name.startsWith('lod:')) key = `bucket_${name.slice(4)}`;
     values[key] = value;
     const axis = chartAxes.find(a => a.id === dimension);
     labels[key] = value === null ? '' : String(value);

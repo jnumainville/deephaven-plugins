@@ -277,7 +277,17 @@ class FoundationTest(unittest.TestCase):
         payload = json.loads(raw)
         self.assertEqual({"marks": 0, "keys": 1}, payload["tables"])
         self.assertEqual("FIGURE", payload["type"])
-        self.assertEqual([figure.tables["marks"], figure.tables["keys"]], references)
+        self.assertEqual(2, len(references))
+        self.assertEqual(figure.tables["marks"].size, references[0].size)
+        self.assertEqual(figure.tables["keys"].size + 1, references[1].size)
+        self.assertEqual(
+            set(payload["spec"]["layers"][0]["channels"]),
+            set(figure.spec["layers"][0]["channels"])
+            | {
+                f"lod:{name}"
+                for name in ("start", "end", "count", "min", "max", "first", "last")
+            },
+        )
         connection.on_data.assert_called_once()
         with self.assertRaisesRegex(ValueError, "UNSUPPORTED_MESSAGE"):
             stream.on_data(b"{}", [])

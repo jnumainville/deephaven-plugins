@@ -10,6 +10,11 @@ export interface PerformanceSnapshot {
   vram_mb: number;
   gpu_ms_per_frame: number | null;
   pick_ms: number | null;
+  lod?: {
+    resident_rows: number;
+    source_rows: number;
+    levels: readonly number[];
+  };
   stages: Record<
     string,
     { count: number; mean_ms: number; p95_ms: number; max_ms: number }

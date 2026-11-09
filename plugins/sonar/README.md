@@ -4,8 +4,9 @@ Deephaven-native WebGPU plotting. Python constructs versioned figure specificati
 and two ticking transport tables; the JavaScript plugin renders recursive multi-pane
 Cartesian **line, scatter, bar, area, rect/heatmap, histogram, OHLC/candlestick
 and rule** charts plus reference lines, bands and text annotations from their deltas. Requires Python 3.10
-or newer and a WebGPU-capable browser. Further marks, generated
-LOD, and richer interaction remain later PRs in the [Sonar plan](../../plans/sonar.md).
+or newer and a WebGPU-capable browser. Line/area M4 and continuous bar-sum LOD
+are generated lazily in the engine. Further reducers, marks and richer interaction
+remain later work in the [Sonar plan](../../plans/sonar.md).
 
 ```python
 from deephaven import time_table
@@ -769,6 +770,80 @@ The built-in 1M-row, two-trace test measures complete indexed hit lookup
 (including payload decoding) below 1 ms p95 after activation. GPU readback and
 DOM tooltip rendering are separate costs, not covered by that CPU threshold.
 
+## Downsampling and levels
+
+Continuous line/area layers default to `downsample="m4"`; continuous bars default
+to `"sum"`. Small views remain raw. `max_raw_rows` defaults to 100,000 **per layer**;
+lower it to reduce native subscription/snapshot work when prioritizing interaction
+latency. `downsample=False` disables generated levels and their raw-budget guard
+for that layer.
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+ticks = (
+    time_table("PT0.01S")
+    .update(
+        [
+            "Sequence=ii",
+            "Trace=(int)(Sequence % 4)",
+            "Value=100 + sin(Sequence * 0.02)",
+            "Volume=Sequence % 100",
+        ]
+    )
+    .tail(200_000)
+)
+
+price = sn.line(ticks, "Timestamp", "Value", by="Trace", max_raw_rows=5_000)
+volume = sn.bar(ticks, "Timestamp", "Volume", by="Trace", max_raw_rows=5_000)
+lod_example = price / volume
+```
+
+- M4 retains original first, last, minimum and maximum source records per
+  `(layer, group, x bucket)`, deduplicating repeated representatives. Their row
+  styling and exact integer/time coordinates survive. One nonfinite-y record per
+  bucket represents gaps; multiple gaps inside one bucket are not reproduced
+  exactly. Zoom to raw data for their full topology.
+- Sum aggregates bar heights (`y - y2`) with a zero baseline. Other row channels
+  use the first representative. Integer sums stay integer and follow Core's
+  long arithmetic semantics. Bucket IDs include the group, remain stable when
+  their representative changes, and have an engine-side collision check.
+- Numeric widths grow by factors of four. Absolute-time widths start at 1s, 5s,
+  15s, 1m, 5m, 15m, 1h, 4h, 1d and 1w, then grow by four; these are fixed
+  durations, not month/session-aligned intervals. Calendar-axis buckets use
+  business nanoseconds. Exact widths are fixed for a connection and declared
+  virtually through the coordinate type's range, so later growth can coarsen
+  without rebuilding the figure.
+- The client chooses the finest bucket width giving at most two buckets per
+  horizontal pixel, or a filtered raw view when its estimated count fits.
+  The engine checks the exact raw count, including line/area edge neighbors.
+  Refreshing raw views also switch to an aggregate fallback inside the engine if
+  their count grows beyond budget; they do not first deliver oversized raw data.
+  Aggregate row counts still multiply by the number of groups.
+- Only requested levels are built. Coarse levels cover the source; fine levels
+  aggregate complete visible buckets. A small connection-owned LRU bounds
+  retained derived levels. Global and bucket extrema use sharded engine
+  aggregation rather than one enormous refreshing sorted multiset. Range
+  refinement lazily retains one x-sorted engine view per eligible source.
+  Quantized overfetch and coalesced navigation avoid a control request per frame.
+  Old marks stay visible until the replacement's first snapshot arrives;
+  viewport state is unchanged.
+- Live global source summaries keep axes/follow independent of filtered delivery,
+  including positive-only bounds for log axes. Bar y bounds use delivered sums.
+  Hover/click on aggregate records adds `lod`, `bucket_start`, `bucket_end`,
+  `bucket_count`, `bucket_min`, `bucket_max`, `bucket_first`, and `bucket_last`.
+  Calendar bucket endpoints are reported in wall-clock time; the endpoints bound
+  a business-time interval that may cross a closure.
+
+Categorical layers and scatter, OHLC/candlestick, histogram and heatmap remain
+raw. Their registry defaults for future density/OHLC/rebin reducers are preserved
+as metadata, not implemented aggregation. Other unsupported reducer choices fail
+explicitly. `levels=`/`timeframes=` do not configure generated widths yet.
+LOD improves delivered row counts; it does not eliminate engine aggregation,
+native JS API decoding or snapshot-swap costs. Use the actual installed-widget
+benchmark rather than treating small renderer tests as performance certification.
+
 ## Transport v1
 
 The [JSON Schema](src/deephaven/plot/sonar/schema/sonar-spec.v1.json) and
@@ -784,7 +859,7 @@ per-layer client subscription, or per-row Python callback is used.
 | Table   | Columns                                                                                                                                                                         |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `marks` | `Layer` int, `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int; typed channel slots                                                                                            |
-| `keys`  | `Kind` int (0 group, 1 category, 2 calendar session), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` overrides and `Stat_*` display columns |
+| `keys`  | `Kind` int (0 group, 1 category, 2 calendar session, 3 source summary), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` overrides and `Stat_*` display columns |
 
 - Slots: `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category ids.
   Slots are reused across layers: width is the maximum per-type channel count
@@ -819,8 +894,14 @@ per-layer client subscription, or per-row Python callback is used.
   In a raw split word, a JS API null denotes the bit pattern `0x80000000`;
   decoders must restore that bit pattern before recombination.
   Numeric nulls become NaN. Category null is a dictionary value, not `"null"`.
-- Only raw level zero is generated now. Supplied additional LOD rows/spec levels
-  roundtrip through `from_spec` without extra exported tables.
+- `figure.spec`/`figure.tables` remain the raw, source-backed roundtrip contract;
+  supplied LOD rows still roundtrip there. A client connection derives its own
+  bounded view from level zero, augments eligible layers with typed `lod:*`
+  channels and `options.lod = {algorithm, widths, max_raw_rows}`, and declares
+  generated level IDs. The source figure is not mutated.
+- Kind-3 rows use `Key="lod:<layer>"`, empty `Axis`, and JSON `Label` containing
+  `count` plus exact string `[min,max]` pairs (or null) for positional channels
+  and `positive_<channel>` bounds for log axes. They occupy no palette/category slots.
 - The widget stream pushes one initial `FIGURE` message containing `spec` and
   `tables: {"marks": 0, "keys": 1}`, with exactly two native table references.
   No retrieval command or per-layer round trip is needed. The wheel registers
@@ -864,7 +945,13 @@ as evidence of end-to-end ingestion performance.
 Disconnects are terminal with an explicit reopen instruction; automatic
 reconnection is not implemented. Interaction `EVENT` messages are accepted;
 legend callbacks use bounded `EVENT_RESULT` acknowledgements with no references.
-Live spec patches are explicitly rejected. Generated LOD remains a later PR.
+Live spec patches are explicitly rejected. Navigation sends one compound
+`LOD_VIEW` message: `{type, request, layers: [{layer, level, range?}]}`.
+Ranges contain two exact scalar strings in internal coordinates (business time
+on calendar axes). `LOD_MARKS` echoes the request and carries one replacement
+marks reference; validation failures return `LOD_ERROR` with a message and no
+references. These control messages do not reconstruct the figure or add a
+subscription per group/level.
 
 ## Renderer and browser boundary
 
@@ -964,6 +1051,41 @@ events across lunch breaks, weekends and DST, using exact engine-projected
 coordinates and session shading. It alternates follow and wheel-pause phases
 like `streaming_tick`; the calendar is a test schedule, not an exchange calendar.
 
+`zoom_lod` keeps the full ticking source on the server and zooms through
+generated M4 levels toward raw delivery, then outward. Results include observed
+`interaction.lod_levels`, `interaction.max_resident_rows`,
+`interaction.raw_refined`, `interaction.raw_max_resident_rows`,
+per-observed-level completed-frame metrics in `interaction.lod_by_level`, and
+`metrics.lod.{resident_rows,source_rows,levels}`. Verify level zero was actually
+observed; a short run or slow server may not complete refinement.
+
+```sh
+npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
+  --scenario zoom_lod --rows 50000000 --groups 1 --rate 1000 \
+  --heap 24g --max-raw-rows 5000 --seconds 45 --interval 100 --headed \
+  --startup-timeout 180 --assert-targets
+```
+
+`--heap` sets only the owned benchmark server's maximum Java heap (default 2g);
+check available shared-machine memory before a large run. `--max-raw-rows`
+records the per-layer raw budget in the workload. Historical raw line/scatter
+scenarios explicitly disable downsampling for comparable measurements.
+
+On Apple M1 Max/Metal, Chromium 147 and Core 42.7, a 45-second run with this
+50M-row rolling source and configured 1,000 source rows/s observed levels
+`[0, 3, 9, 10]`, including actual raw refinement. Completed-frame throughput was
+80.4 fps overall and 79.4-81.3 fps at each observed level. Resident marks peaked
+at 4,100 rows; raw marks peaked at four, below the 5,000-row budget. There were
+no errors. Source rate is not delivered mark ingestion: most new rows fall
+outside the deeply zoomed view.
+
+The model-to-first-completed-frame time was 187 ms, but figure assignment to
+observed completion was **30.5 s**, including server-side setup. Two main-thread
+long tasks (longest 118 ms) and a 108 ms maximum animation-frame gap mean the
+strict uninterrupted-60-fps target **still fails**. These measurements establish
+bounded refinement and per-level throughput, not stall-free transitions, fast
+end-to-end startup, or coverage of every virtual level.
+
 `hover_legend` combines ticking group statistics, last labels, extra hover data,
 unified hover and concurrent zoom/pointer movement. For example:
 
@@ -1044,7 +1166,11 @@ been executed.
 `--assert-targets` is separate: it requires the **exact** 10M-row/200-group/
 100k-row/s `line_by` workload at 60 completed fps, CPU <= 4 ms, ingestion >= 100k
 rows/s, or a static 1M-row scatter with observed first paint below 500 ms.
-Smaller workloads and software adapters cannot pass this certification.
+For `zoom_lod`, it requires exactly 50M rows, one group, configured 1,000 source
+rows/s and at least ten seconds; actual raw and aggregate delivery; raw rows
+within budget; at least 60 completed fps overall and at every observed level;
+no errors; and no animation-frame gap above 1/60 s. A coarse-only run cannot
+pass. Smaller workloads and software adapters cannot pass this certification.
 
 **These hardware targets remain unmet/unverified.** Apple M1 Max (Metal) testing
 of 1M rows, 40 traces, 10k rows/s and concurrent zoom measured approximately

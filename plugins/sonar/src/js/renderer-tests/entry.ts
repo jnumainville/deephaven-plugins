@@ -131,6 +131,18 @@ function batch(
     columns.set('I0Hi', high);
     columns.set('I0Lo', low);
   }
+  for (const layer of spec.layers) {
+    for (const [name, channel] of Object.entries(layer.channels)) {
+      if (name.startsWith('lod:')) {
+        if (channel.type === 'i64') {
+          columns.set(`${channel.slot}Hi`, new Int32Array(count));
+          columns.set(`${channel.slot}Lo`, new Int32Array(count));
+        } else {
+          columns.set(channel.slot, new Float64Array(count).fill(NaN));
+        }
+      }
+    }
+  }
   if (options.calendarSessions !== undefined) {
     const calendar = new CalendarScale(calendarRows(options));
     for (const layer of spec.layers) {
@@ -322,6 +334,12 @@ export class SceneModel {
     this.listeners.add(listener);
     listener({ status: 'ready', rows: this.arena.size, keys: this.keys.size });
     return () => this.listeners.delete(listener);
+  }
+
+  /** Deliver a completed replacement snapshot through the controller's observable model. */
+  replace(rows: RowBatch): void {
+    this.arena.apply({ type: 'snapshot', rows });
+    this.notify();
   }
 
   /** Modify payloads without changing semantic slots or line topology. */

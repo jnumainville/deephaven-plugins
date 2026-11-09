@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 from threading import Event
@@ -36,6 +37,7 @@ def parse_args() -> argparse.Namespace:
             "annotation_tick",
             "streaming_tick",
             "calendar_tick",
+            "zoom_lod",
         ],
         default="line_by",
     )
@@ -43,6 +45,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--groups", type=int)
     parser.add_argument("--rate", type=int)
     parser.add_argument("--port", type=int, default=10025)
+    parser.add_argument("--heap", default="2g")
+    parser.add_argument("--max-raw-rows", type=int, default=100_000)
     args = parser.parse_args()
     if args.groups is None:
         args.groups = 1 if args.scenario == "scatter_1m" else 20
@@ -54,6 +58,10 @@ def parse_args() -> argparse.Namespace:
         parser.error("rate must be divisible by 10 (100 ms engine batches)")
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
+    if not re.fullmatch(r"[1-9][0-9]*[mg]", args.heap) or args.max_raw_rows < 1:
+        parser.error(
+            "heap must be a positive m/g size and max-raw-rows must be positive"
+        )
     return args
 
 
@@ -231,7 +239,15 @@ def _interactive_figure(source: Table, args: argparse.Namespace) -> Figure:
         overlay = line.update_layers(color="tomato") + points
         return sn.stack((line | points) / overlay, area, heights=[3, 1])
     constructor = sn.scatter if args.scenario == "scatter_1m" else sn.line
-    return constructor(source, x="X", y="Y", by="Trace", row_id="RowId")
+    return constructor(
+        source,
+        x="X",
+        y="Y",
+        by="Trace",
+        row_id="RowId",
+        downsample="m4" if args.scenario == "zoom_lod" else False,
+        max_raw_rows=args.max_raw_rows,
+    )
 
 
 def _calendar_figure(source: Table, groups: int) -> Figure:
@@ -280,7 +296,7 @@ if __name__ == "__main__":
         host="127.0.0.1",
         port=options.port,
         jvm_args=[
-            "-Xmx2g",
+            f"-Xmx{options.heap}",
             "-DAuthHandlers=io.deephaven.auth.AnonymousAuthenticationHandler",
             "-DPeriodicUpdateGraph.targetCycleDurationMillis=100",
         ],

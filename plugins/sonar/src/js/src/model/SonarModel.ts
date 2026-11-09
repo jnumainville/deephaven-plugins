@@ -13,6 +13,8 @@ import { KeyIndex } from './KeyIndex';
 import { MarkArena } from './MarkArena';
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { EventRequests } from './EventRequests';
+import { LodRequests, type LodChoice } from './LodRequests';
+import { isTable } from '../transport/jsapi/JsApiEvents';
 
 type SourceFactory = (
   table: TableHandle,
@@ -60,22 +62,6 @@ function envelope(value: unknown): { spec: Spec; marks: number; keys: number } {
   return { spec: validateSpec(value.spec), marks, keys };
 }
 
-/** Narrow exported values structurally rather than relying on cross-bundle constructors. */
-function isTable(value: unknown): value is TableHandle {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'columns' in value &&
-    Array.isArray(value.columns) &&
-    'subscribe' in value &&
-    typeof value.subscribe === 'function' &&
-    'close' in value &&
-    typeof value.close === 'function' &&
-    'addEventListener' in value &&
-    typeof value.addEventListener === 'function'
-  );
-}
-
 /** Own exactly two active data sources and one widget stream, with no DOM dependency. */
 export class SonarModel {
   spec?: Spec;
@@ -108,6 +94,17 @@ export class SonarModel {
 
   readonly events: EventRequests;
 
+  private readonly lod: LodRequests;
+
+  /** Request a coalesced compound marks view only for figures carrying a server pyramid. */
+  updateLod(layers: readonly LodChoice[]): void {
+    if (
+      this.spec?.layers.some(layer => layer.options.lod !== undefined) === true
+    ) {
+      this.lod.update(layers);
+    }
+  }
+
   /** Take ownership of the fetched widget; allow transport injection for conformance tests. */
   constructor(
     private readonly api: JsApiEvents,
@@ -126,6 +123,12 @@ export class SonarModel {
           updateIntervalMs,
           name
         ));
+    this.lod = new LodRequests(
+      widget,
+      table => this.makeSource(table, 'marks'),
+      source => this.replaceMarks(source),
+      error => this.fail(error)
+    );
   }
 
   /** Subscribe to status/data notifications; returns explicit listener cleanup. */
@@ -169,9 +172,11 @@ export class SonarModel {
         this.widget.addEventListener<dh.WidgetMessageDetails>(
           this.api.Widget.EVENT_MESSAGE,
           ({ detail }) => {
-            detail.exportedObjects.forEach(reference => reference.close());
             try {
-              if (this.events.receive(JSON.parse(detail.getDataAsString()))) {
+              const value: unknown = JSON.parse(detail.getDataAsString());
+              if (this.lod.receive(value, detail)) return;
+              detail.exportedObjects.forEach(reference => reference.close());
+              if (this.events.receive(value)) {
                 return;
               }
             } catch (reason) {
@@ -371,6 +376,7 @@ export class SonarModel {
   /** Tear down transport ownership without closing the server's shared Python figure. */
   private dispose(): void {
     this.disposed = true;
+    this.lod.close();
     this.cleanup.forEach(remove => remove());
     this.cleanup.length = 0;
     this.pending?.source.close();

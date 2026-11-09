@@ -20,6 +20,8 @@ const { values, positionals } = parseArgs({
     interval: { type: 'string', default: '1000' },
     'startup-timeout': { type: 'string', default: '180' },
     port: { type: 'string', default: '10025' },
+    heap: { type: 'string', default: '2g' },
+    'max-raw-rows': { type: 'string', default: '100000' },
     software: { type: 'boolean', default: false },
     headed: { type: 'boolean', default: false },
     output: { type: 'string' },
@@ -51,6 +53,10 @@ function startServer(workload) {
       String(workload.rate),
       '--port',
       values.port,
+      '--heap',
+      values.heap,
+      '--max-raw-rows',
+      String(workload.max_raw_rows),
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   );
@@ -82,7 +88,7 @@ function startServer(workload) {
     child.stdout.on('data', read);
     child.stderr.on('data', read);
   });
-  return { child, ready };
+  return { child, ready, diagnostics: () => output };
 }
 
 /** Read one chart's opt-in counters through its narrow DOM benchmark event. */
@@ -135,6 +141,8 @@ async function run() {
     seconds: Number(values.seconds),
     software: values.software,
     interval: Number(values.interval),
+    max_raw_rows: Number(values['max-raw-rows']),
+    heap: values.heap,
   };
   if (
     ![
@@ -143,6 +151,7 @@ async function run() {
       workload.rate,
       workload.seconds,
       workload.interval,
+      workload.max_raw_rows,
       Number(values.port),
       Number(values['startup-timeout']),
     ].every(Number.isSafeInteger) ||
@@ -151,6 +160,8 @@ async function run() {
     workload.rate < 0 ||
     workload.seconds <= 0 ||
     workload.interval <= 0 ||
+    workload.max_raw_rows <= 0 ||
+    !/^[1-9][0-9]*[mg]$/.test(workload.heap) ||
     Number(values.port) < 1 ||
     Number(values.port) > 65535 ||
     Number(values['startup-timeout']) <= 0
@@ -226,7 +237,14 @@ async function run() {
       .locator('.sonar-axes')
       .waitFor({ timeout: Number(values['startup-timeout']) * 1000 })
       .catch(async error => {
+        for (const entry of await page
+          .locator('.console-error-text-trigger')
+          .all()) {
+          await entry.click();
+        }
         console.error(await page.locator('body').innerText());
+        console.error(server.diagnostics());
+        console.error(failures);
         throw error;
       });
     console.log('Benchmark axes drawn');
@@ -264,11 +282,19 @@ async function run() {
           let frames = 0;
           const gaps = [];
           const longTasks = [];
+          const lodLevels = new Set();
+          const lodByLevel = new Map();
+          let previousLod;
+          let lastLodRead = -Infinity;
+          let maxResidentRows = 0;
+          let rawMaxResidentRows = 0;
           let followingFrames = 0;
           let pausedFrames = 0;
           let resumes = 0;
           let resumedPhase = -1;
-          const streaming = ['streaming_tick', 'calendar_tick'].includes(scenario);
+          const streaming = ['streaming_tick', 'calendar_tick'].includes(
+            scenario
+          );
           const observer = new PerformanceObserver(entries => {
             for (const entry of entries.getEntries())
               longTasks.push(entry.duration);
@@ -282,35 +308,101 @@ async function run() {
             previous = now;
             const elapsed = now - start;
             const phase = Math.floor(elapsed / 1000);
-            const direction = phase % 2 === 0 ? -1 : 1;
+            const direction =
+              scenario === 'zoom_lod'
+                ? elapsed < seconds * 750
+                  ? -4
+                  : 4
+                : phase % 2 === 0
+                ? -1
+                : 1;
             const followingPhase = streaming && elapsed % 1000 < 500;
             if (followingPhase) {
-              const button = element.querySelector('[data-testid="toolbar-follow"]');
-              if (resumedPhase !== phase && button?.getAttribute('aria-pressed') === 'false') {
+              const button = element.querySelector(
+                '[data-testid="toolbar-follow"]'
+              );
+              if (
+                resumedPhase !== phase &&
+                button?.getAttribute('aria-pressed') === 'false'
+              ) {
                 resumedPhase = phase;
                 button.click();
                 resumes += 1;
               }
-            } else element.querySelector('canvas').dispatchEvent(
-              new WheelEvent('wheel', {
-                bubbles: true,
-                cancelable: true,
-                clientX: bounds.x + bounds.width / 2,
-                clientY: bounds.y + bounds.height / 2,
-                deltaY: direction * 12,
-              })
-            );
+            } else
+              element.querySelector('canvas').dispatchEvent(
+                new WheelEvent('wheel', {
+                  bubbles: true,
+                  cancelable: true,
+                  clientX: bounds.x + bounds.width / 2,
+                  clientY: bounds.y + bounds.height / 2,
+                  deltaY: direction * 12,
+                })
+              );
             if (streaming) {
-              const button = element.querySelector('[data-testid="toolbar-follow"]');
-              if (button?.getAttribute('aria-pressed') === 'true') followingFrames += 1;
+              const button = element.querySelector(
+                '[data-testid="toolbar-follow"]'
+              );
+              if (button?.getAttribute('aria-pressed') === 'true')
+                followingFrames += 1;
               else pausedFrames += 1;
             }
+            if (scenario === 'zoom_lod' && now - lastLodRead >= 100) {
+              lastLodRead = now;
+              element.dispatchEvent(
+                new CustomEvent('sonar:benchmark', {
+                  detail: {
+                    read: value => {
+                      for (const level of value.lod?.levels ?? [])
+                        lodLevels.add(level);
+                      maxResidentRows = Math.max(
+                        maxResidentRows,
+                        value.lod?.resident_rows ?? 0
+                      );
+                      const levels = value.lod?.levels ?? [];
+                      if (levels.length === 1 && levels[0] === 0) {
+                        rawMaxResidentRows = Math.max(
+                          rawMaxResidentRows,
+                          value.lod.resident_rows
+                        );
+                      }
+                      if (
+                        previousLod !== undefined &&
+                        levels.length === 1 &&
+                        previousLod.level === levels[0]
+                      ) {
+                        const level = lodByLevel.get(levels[0]) ?? {
+                          frames: 0,
+                          elapsed_ms: 0,
+                        };
+                        level.frames +=
+                          value.completed_frames - previousLod.frames;
+                        level.elapsed_ms +=
+                          value.elapsed_ms - previousLod.elapsed;
+                        lodByLevel.set(levels[0], level);
+                      }
+                      previousLod = {
+                        level: levels.length === 1 ? levels[0] : undefined,
+                        frames: value.completed_frames,
+                        elapsed: value.elapsed_ms,
+                      };
+                    },
+                  },
+                })
+              );
+            }
             if (scenario === 'hover_legend') {
-              element.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove', {
-                bubbles: true, pointerId: 1,
-                clientX: bounds.x + 100 + (bounds.width - 300) * ((elapsed % 1000) / 1000),
-                clientY: bounds.y + bounds.height / 2,
-              }));
+              element.querySelector('canvas').dispatchEvent(
+                new PointerEvent('pointermove', {
+                  bubbles: true,
+                  pointerId: 1,
+                  clientX:
+                    bounds.x +
+                    100 +
+                    (bounds.width - 300) * ((elapsed % 1000) / 1000),
+                  clientY: bounds.y + bounds.height / 2,
+                })
+              );
             }
             if (elapsed < seconds * 1000) requestAnimationFrame(step);
             else {
@@ -322,11 +414,30 @@ async function run() {
                 raf_max_ms: Math.max(...gaps),
                 long_tasks: longTasks.length,
                 longest_task_ms: longTasks.length ? Math.max(...longTasks) : 0,
-                ...(streaming ? {
-                  following_frames: followingFrames,
-                  paused_frames: pausedFrames,
-                  resumes,
-                } : {}),
+                ...(scenario === 'zoom_lod'
+                  ? {
+                      lod_levels: [...lodLevels].sort((a, b) => a - b),
+                      max_resident_rows: maxResidentRows,
+                      raw_max_resident_rows: rawMaxResidentRows,
+                      raw_refined: lodLevels.has(0),
+                      lod_by_level: Object.fromEntries(
+                        [...lodByLevel].map(([level, stats]) => [
+                          level,
+                          {
+                            ...stats,
+                            fps: (stats.frames * 1000) / stats.elapsed_ms,
+                          },
+                        ])
+                      ),
+                    }
+                  : {}),
+                ...(streaming
+                  ? {
+                      following_frames: followingFrames,
+                      paused_frames: pausedFrames,
+                      resumes,
+                    }
+                  : {}),
               });
             }
           };

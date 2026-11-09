@@ -1,5 +1,6 @@
 import { getOrThrow } from '@deephaven/utils';
 import { CalendarScale } from './CalendarScale';
+import { sourceExtent } from '../model/LodMetadata';
 import { updateStreaming, streamingEnabled, windowSpan } from './StreamingAxis';
 import type { KeyIndex } from '../model/KeyIndex';
 import type { ArenaChanges, MarkArena } from '../model/MarkArena';
@@ -101,7 +102,7 @@ export class SonarRenderer {
   constructor(
     private readonly spec: Spec,
     private readonly arena: MarkArena,
-    private readonly keys: KeyIndex,
+    readonly keys: KeyIndex,
     private readonly backend: Backend
   ) {
     this.assignments = new GroupStyles(keys);
@@ -194,7 +195,20 @@ export class SonarRenderer {
         extent = [-0.5, Math.max(0.5, axis.labels.length - 0.5)];
       } else {
         for (const value of axis.layers) {
-          const bounds = value.bounds.update(changes);
+          const definition = getOrThrow(this.layers, value.layer);
+          const channelName = Object.entries(definition.channels).find(
+            ([, channel]) => channel === value.channel
+          )?.[0];
+          const bounds =
+            (axis.dimension === 'x' || definition.mark !== 'bar'
+              ? sourceExtent(
+                  this.keys.source(value.layer),
+                  axisType(axis.definition, value.channel) === 'log'
+                    ? `positive_${channelName ?? axis.dimension}`
+                    : channelName ?? axis.dimension,
+                  value.channel
+                )
+              : undefined) ?? value.bounds.update(changes);
           if (bounds !== undefined) {
             if (this.layers.get(value.layer)?.options.annotation !== true) {
               liveExtent =
@@ -295,7 +309,6 @@ export class SonarRenderer {
     }
     for (const id of groupChanges) {
       const [layerText, levelText, groupText] = id.split('/');
-      if (levelText !== '0') continue;
       const layer = Number(layerText);
       const group = BigInt(groupText);
       const value = getOrThrow(this.layers, layer);
@@ -318,10 +331,11 @@ export class SonarRenderer {
         slots: connectedSlots(
           this.arena,
           value,
-          this.arena.groupSlots(layer, group)
+          this.arena.groupSlots(layer, group, Number(levelText))
         ),
       };
-      this.groups.set(id, description);
+      if (description.slots.length === 0) this.groups.delete(id);
+      else this.groups.set(id, description);
       changed.push(description);
     }
 

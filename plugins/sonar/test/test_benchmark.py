@@ -15,7 +15,9 @@ class BenchmarkTest(unittest.TestCase):
     def test_static_scatter(self):
         """Build the requested raw row/group counts, not a downsampled substitute."""
         figure = build_figure(
-            argparse.Namespace(scenario="scatter_1m", rows=200, groups=4, rate=0)
+            argparse.Namespace(
+                scenario="scatter_1m", rows=200, groups=4, rate=0, max_raw_rows=100_000
+            )
         )
         try:
             self.assertEqual(figure.tables["marks"].size, 200)
@@ -27,7 +29,9 @@ class BenchmarkTest(unittest.TestCase):
     def test_rolling_ticks(self):
         """Verify real append/remove ticks retain bounded rows and producer-owned ids."""
         figure = build_figure(
-            argparse.Namespace(scenario="churn", rows=200, groups=4, rate=1000)
+            argparse.Namespace(
+                scenario="churn", rows=200, groups=4, rate=1000, max_raw_rows=100_000
+            )
         )
         try:
             deadline = time.monotonic() + 3
@@ -54,6 +58,22 @@ class BenchmarkTest(unittest.TestCase):
             args = parse_args()
             self.assertEqual(args.rate, 10000)
             self.assertEqual(args.groups, 20)
+            self.assertEqual(args.max_raw_rows, 100_000)
+            self.assertEqual(args.heap, "2g")
+
+    def test_zoom_lod(self):
+        """Keep the benchmark source intact and pass its raw budget to the connection."""
+        figure = build_figure(
+            argparse.Namespace(
+                scenario="zoom_lod", rows=200, groups=4, rate=0, max_raw_rows=8
+            )
+        )
+        try:
+            self.assertEqual(figure.tables["marks"].size, 200)
+            self.assertEqual(figure.spec["layers"][0]["options"]["downsample"], "m4")
+            self.assertEqual(figure.spec["layers"][0]["options"]["max_raw_rows"], 8)
+        finally:
+            figure.close()
 
     def test_mark_scenarios(self):
         """Build every new benchmark through the actual engine transform path."""
@@ -67,7 +87,13 @@ class BenchmarkTest(unittest.TestCase):
         ):
             with self.subTest(scenario=scenario):
                 figure = build_figure(
-                    argparse.Namespace(scenario=scenario, rows=200, groups=4, rate=0)
+                    argparse.Namespace(
+                        scenario=scenario,
+                        rows=200,
+                        groups=4,
+                        rate=0,
+                        max_raw_rows=100_000,
+                    )
                 )
                 try:
                     self.assertEqual(mark, figure.spec["layers"][0]["mark"])

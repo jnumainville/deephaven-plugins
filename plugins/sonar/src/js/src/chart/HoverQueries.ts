@@ -36,6 +36,7 @@ export class HoverQueries {
     const dirty = new Set(changes.groups);
     const layers = getOrThrow(this.arena.columns, 'Layer');
     const ids = getOrThrow(this.arena.columns, 'GroupId');
+    const levels = getOrThrow(this.arena.columns, 'Lod');
     for (const layer of renderer.layers.values()) {
       const { x } = layer.channels;
       if (x === undefined) continue;
@@ -45,7 +46,7 @@ export class HoverQueries {
         for (const range of changes.columns.get(name) ?? []) {
           for (let slot = range.start; slot < range.end; slot += 1) {
             if (Number(layers[slot]) === layer.id) {
-              dirty.add(`${layer.id}/0/${ids[slot]}`);
+              dirty.add(`${layer.id}/${levels[slot]}/${ids[slot]}`);
             }
           }
         }

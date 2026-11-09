@@ -18,6 +18,7 @@ import { ChartViewControls } from './ChartViewControls';
 import { renderCadence } from './RenderCadence';
 import type { ViewState } from './ViewState';
 import { exportPng } from './exportPng';
+import { lodChoices } from '../render/LodSelection';
 
 export type TickFormatter = (axis: ChartAxis, value: Scalar) => string;
 
@@ -86,7 +87,7 @@ export class ChartController {
       SonarModel,
       'spec' | 'arena' | 'keys' | 'subscribe' | 'performance'
     > &
-      Partial<Pick<SonarModel, 'events'>>,
+      Partial<Pick<SonarModel, 'events' | 'updateLod'>>,
     private format: TickFormatter,
     private readonly publish: (chrome: ChartChrome) => void,
     private readonly onError: (error: Error) => void,
@@ -300,6 +301,9 @@ export class ChartController {
         this.dataDirty = false;
       }
       const ratio = window.devicePixelRatio || 1;
+      this.model.updateLod?.(
+        lodChoices(this.renderer, this.width, this.height)
+      );
       const width = Math.max(1, Math.round(this.width * ratio));
       const height = Math.max(1, Math.round(this.height * ratio));
       if (this.canvas.width !== width) this.canvas.width = width;
@@ -425,7 +429,27 @@ export class ChartController {
     }
     const { reset, read } = event.detail as BenchmarkRequest;
     if (reset === true) this.model.performance.reset();
-    read(this.model.performance.snapshot(this.backend?.bytes));
+    const snapshot = this.model.performance.snapshot(this.backend?.bytes);
+    if (
+      this.model.spec?.layers.some(layer => layer.options.lod !== undefined) ===
+      true
+    ) {
+      snapshot.lod = {
+        resident_rows: this.model.arena?.size ?? 0,
+        source_rows: this.model.spec.layers.reduce(
+          (sum, layer) => sum + (this.model.keys.source(layer.id)?.count ?? 0),
+          0
+        ),
+        levels: [
+          ...new Set(
+            [...(this.renderer?.groups.values() ?? [])].map(group =>
+              Number(group.id.split('/')[1])
+            )
+          ),
+        ].sort((a, b) => a - b),
+      };
+    }
+    read(snapshot);
   };
 
   /** Show a terminal, actionable failure and retire browser/GPU resources immediately. */

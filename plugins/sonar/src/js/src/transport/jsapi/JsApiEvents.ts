@@ -31,6 +31,22 @@ export interface TableHandle {
   close: () => void;
 }
 
+/** Narrow native tables without relying on constructors shared across plugin bundles. */
+export function isTable(value: unknown): value is TableHandle {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'columns' in value &&
+    Array.isArray(value.columns) &&
+    'subscribe' in value &&
+    typeof value.subscribe === 'function' &&
+    'close' in value &&
+    typeof value.close === 'function' &&
+    'addEventListener' in value &&
+    typeof value.addEventListener === 'function'
+  );
+}
+
 /** Connection-owned widget methods, without unrelated JS API operations. */
 export type WidgetHandle = Pick<
   dh.Widget,
