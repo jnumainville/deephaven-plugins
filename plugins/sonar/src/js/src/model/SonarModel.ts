@@ -14,7 +14,10 @@ import { MarkArena } from './MarkArena';
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { EventRequests } from './EventRequests';
 
-type SourceFactory = (table: TableHandle) => DeltaSource;
+type SourceFactory = (
+  table: TableHandle,
+  name: 'marks' | 'keys'
+) => DeltaSource;
 
 /** Observable loading/failure state; data itself stays in column-major model storage. */
 export interface ModelState {
@@ -115,8 +118,14 @@ export class SonarModel {
     this.events = new EventRequests(widget);
     this.makeSource =
       makeSource ??
-      (table =>
-        new JsApiDeltaSource(api, table, this.performance, updateIntervalMs));
+      ((table, name) =>
+        new JsApiDeltaSource(
+          api,
+          table,
+          this.performance,
+          updateIntervalMs,
+          name
+        ));
   }
 
   /** Subscribe to status/data notifications; returns explicit listener cleanup. */
@@ -137,6 +146,7 @@ export class SonarModel {
       throw new Error('MODEL_LIFECYCLE: already started or closed');
     }
     this.started = true;
+    this.performance.markStartup('model_start');
     const exports = this.widget.exportedObjects;
     const fetching = new Set<number>();
     try {
@@ -151,6 +161,7 @@ export class SonarModel {
       }
       this.spec = message.spec;
       this.arena = new MarkArena(message.spec);
+      this.performance.markStartup('spec_ready');
       this.cleanup.push(
         this.widget.addEventListener(this.api.Widget.EVENT_CLOSE, () =>
           this.fail(new Error('WIDGET_CLOSED: server closed the Sonar stream'))
@@ -181,6 +192,9 @@ export class SonarModel {
       const fetchTable = async (index: number): Promise<TableHandle> => {
         fetching.add(index);
         const table: unknown = await exports[index].fetch();
+        this.performance.markStartup(
+          index === message.marks ? 'marks_fetched' : 'keys_fetched'
+        );
         if (!isTable(table)) {
           if (
             typeof table === 'object' &&
@@ -205,14 +219,14 @@ export class SonarModel {
         fetchTable(message.keys),
       ]);
       if (this.disposed) throw new Error('MODEL_CLOSED: closed while fetching');
-      this.attach('keys', this.makeSource(keys));
+      this.attach('keys', this.makeSource(keys, 'keys'));
       if (this.disposed) {
         throw (
           this.state.error ??
           new Error('MODEL_CLOSED: closed during initialization')
         );
       }
-      this.attach('marks', this.makeSource(marks));
+      this.attach('marks', this.makeSource(marks, 'marks'));
       if (this.disposed) {
         throw (
           this.state.error ??
@@ -331,6 +345,10 @@ export class SonarModel {
       }
     } else this.keys.apply(update);
     this.loaded.add(name);
+    if (update.type === 'snapshot') {
+      this.performance.markStartup(`${name}_snapshot_applied`);
+    }
+    if (this.loaded.size === 2) this.performance.markStartup('model_ready');
     this.publish({
       status: this.loaded.size === 2 ? 'ready' : 'loading',
       rows: this.arena.size,

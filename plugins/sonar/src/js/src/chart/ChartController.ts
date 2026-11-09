@@ -72,6 +72,7 @@ export class ChartController {
     onVisualError: (error: Error | undefined) => void,
     onInteraction: (chrome: InteractionChrome) => void = () => undefined
   ) {
+    model.performance.markStartup('controller_created');
     this.errors = new RenderErrors(error => this.fail(error), onVisualError);
     this.chromeLayout = new ChromeLayout(element, value => {
       if (this.renderer === undefined) return;
@@ -148,6 +149,7 @@ export class ChartController {
     let backend: WebGpuBackend | undefined;
     try {
       const device = await getSharedDevice(navigator.gpu);
+      this.model.performance.markStartup('device_ready');
       if (this.closed || generation !== this.generation) return;
       const context = this.canvas.getContext('webgpu');
       if (context === null) {
@@ -196,6 +198,7 @@ export class ChartController {
         backend
       );
       this.backend = backend;
+      this.model.performance.markStartup('renderer_ready');
       this.renderer.chromeMeasurements = this.chromeLayout.measurements;
       this.renderer.onSync = changes => this.interactions.sync(changes);
       this.dataDirty = true;
@@ -274,6 +277,7 @@ export class ChartController {
       monitor.record('cpu_frame', performance.now() - started);
       const { inputAt } = this;
       const { generation: measurement } = monitor;
+      monitor.markStartup('first_frame_submitted');
       this.inputAt = undefined;
       assertNotNull(this.backend, 'RENDERER_NOT_READY');
       this.scheduler.submitted(

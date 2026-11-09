@@ -42,3 +42,24 @@ it('retains startup latency only when enabled before first completion', () => {
   monitor.frame();
   expect(monitor.snapshot().completed_frames).toBe(1);
 });
+
+it('records independent first-occurrence startup milestones and retains them on reset', () => {
+  const monitor = new PerformanceMonitor();
+  monitor.markStartup('disabled');
+  monitor.enabled = true;
+  monitor.markStartup('marks_subscribe');
+  const first = monitor.snapshot().startup_ms.marks_subscribe;
+  expect(first).toBeGreaterThanOrEqual(0);
+  monitor.markStartup('marks_subscribe');
+  expect(monitor.snapshot().startup_ms).toEqual({ marks_subscribe: first });
+  const snapshot = monitor.snapshot();
+  snapshot.startup_ms.marks_subscribe = -1;
+  monitor.frame();
+  monitor.markStartup('too_late');
+  monitor.reset();
+  expect(monitor.snapshot().startup_ms).toEqual({
+    marks_subscribe: first,
+    first_frame_completed: expect.any(Number),
+  });
+  expect(monitor.snapshot().first_paint_ms).not.toBeNull();
+});

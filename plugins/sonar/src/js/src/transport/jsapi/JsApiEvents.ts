@@ -18,6 +18,11 @@ export type SubscriptionHandle = Pick<
 /** A borrowed native table, narrowed to the operations used by this transport. */
 export interface TableHandle {
   readonly columns: dh.Column[];
+  readonly isRefreshing?: boolean;
+  readonly size?: number;
+  createViewportSubscription?: (
+    options: dh.ViewportSubscriptionOptions
+  ) => SubscriptionHandle;
   subscribe: (
     columns: dh.Column[],
     updateIntervalMs?: number

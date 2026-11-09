@@ -6,6 +6,7 @@ export interface PerformanceSnapshot {
   ingest_rows: number;
   ingest_rows_per_s: number;
   first_paint_ms: number | null;
+  startup_ms: Record<string, number>;
   vram_mb: number;
   gpu_ms_per_frame: number | null;
   pick_ms: number | null;
@@ -46,6 +47,14 @@ export class PerformanceMonitor {
 
   private painted = false;
 
+  private readonly startup: Record<string, number> = {};
+
+  /** Timestamp the first occurrence of a startup boundary relative to model creation. */
+  markStartup(stage: string): void {
+    if (!this.enabled || this.painted || stage in this.startup) return;
+    this.startup[stage] = performance.now() - this.opened;
+  }
+
   /** Clear measurement-window counters, retaining the original first-data-frame latency. */
   reset(): void {
     this.started = performance.now();
@@ -82,6 +91,7 @@ export class PerformanceMonitor {
   /** Count GPU-completed frames rather than an unconstrained command queue. */
   frame(generation = this.generation): void {
     if (!this.painted) {
+      this.markStartup('first_frame_completed');
       this.painted = true;
       if (this.enabled) this.firstPaint = performance.now() - this.opened;
     }
@@ -117,6 +127,7 @@ export class PerformanceMonitor {
       ingest_rows: this.rows,
       ingest_rows_per_s: (this.rows * 1000) / elapsed,
       first_paint_ms: this.firstPaint,
+      startup_ms: { ...this.startup },
       vram_mb: vramBytes / 1048576,
       gpu_ms_per_frame: stages.gpu_frame?.mean_ms ?? null,
       pick_ms: stages.gpu_pick?.mean_ms ?? null,

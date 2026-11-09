@@ -16,6 +16,7 @@ function result(cpu = 2, ingest = 10000) {
       interval: 1000,
     },
     environment: { adapter: 'software' },
+    startup: { first_paint_ms: 100, figure_open_to_completed_ms: 150 },
     metrics: {
       stages: { cpu_frame: { mean_ms: cpu } },
       ingest_rows_per_s: ingest,
@@ -28,6 +29,21 @@ test('gates 20% CPU and ingestion regressions in the correct directions', () => 
   assert.equal(compare(result(), result(2.4, 8000)).passed, true);
   assert.equal(compare(result(), result(2.5)).passed, false);
   assert.equal(compare(result(), result(1, 7900)).passed, false);
+});
+
+test('gates both startup boundaries at the exact tolerance and rejects missing timings', () => {
+  for (const metric of ['first_paint_ms', 'figure_open_to_completed_ms']) {
+    const baseline = result();
+    const candidate = result();
+    candidate.startup[metric] = baseline.startup[metric] * 1.2;
+    assert.equal(compare(baseline, candidate).passed, true);
+    candidate.startup[metric] += 0.01;
+    assert.equal(compare(baseline, candidate).passed, false);
+    for (const value of [null, undefined, NaN, -1]) {
+      candidate.startup[metric] = value;
+      assert.throws(() => compare(baseline, candidate), /MISSING_BENCHMARK_METRIC/);
+    }
+  }
 });
 
 test('rejects missing measurements and incomparable workloads/environments', () => {

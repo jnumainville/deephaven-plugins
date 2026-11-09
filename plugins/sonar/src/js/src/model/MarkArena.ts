@@ -6,7 +6,7 @@ import {
   type RowBatch,
   type TableUpdate,
 } from '../transport/DeltaSource';
-import { joinInt64 } from './int64';
+import { identity, indexInitialSnapshot } from './InitialSnapshot';
 import { remapRows } from './remapRows';
 import { SlotChanges } from './SlotChanges';
 
@@ -28,32 +28,6 @@ export interface ArenaChanges {
   readonly columns: ReadonlyMap<string, readonly SlotRange[]>;
   readonly active: readonly SlotRange[];
   readonly groups: ReadonlySet<string>;
-}
-
-/** Identify a logical row independently of physical keys, including its LOD. */
-function identity(batch: RowBatch, index: number): string {
-  const layer = column(batch, 'Layer')[index];
-  const lod = column(batch, 'Lod')[index];
-  const high = column(batch, 'RowIdHi')[index];
-  const low = column(batch, 'RowIdLo')[index];
-  if (
-    typeof layer !== 'number' ||
-    typeof lod !== 'number' ||
-    typeof high !== 'number' ||
-    typeof low !== 'number' ||
-    layer < 0 ||
-    lod < 0
-  ) {
-    throw new Error(
-      'INVALID_MARK_IDENTITY: expected layer, level and raw int32 words'
-    );
-  }
-  if (high === -2147483648 && low === 0) {
-    throw new Error('INVALID_MARK_IDENTITY: null row id');
-  }
-  const numeric = high * 4294967296 + (low < 0 ? low + 4294967296 : low);
-  const rowId = Number.isSafeInteger(numeric) ? numeric : joinInt64(high, low);
-  return `${layer}/${lod}/${rowId}`;
 }
 
 /** Copy one typed column into assigned slots and record only changed values. */
@@ -90,15 +64,15 @@ export class MarkArena {
     ['RowIdLo', Int32Array],
   ]);
 
-  private readonly slots = new Map<string, number>();
+  private slots = new Map<string, number>();
 
   private rowKeys = new Map<number, string>();
 
-  private readonly physicalKeys: number[] = [];
+  private physicalKeys: number[] = [];
 
-  private readonly slotGroups: string[] = [];
+  private slotGroups: string[] = [];
 
-  private readonly members = new Map<string, Set<number>>();
+  private members = new Map<string, Set<number>>();
 
   private readonly free: number[] = [];
 
@@ -163,6 +137,11 @@ export class MarkArena {
 
   /** Apply deltas or diff a replacement snapshot, retaining unchanged identities. */
   apply(update: TableUpdate): void {
+    if (update.type === 'snapshot' && this.revision === 0) {
+      this.initialize(update.rows);
+      this.revision += 1;
+      return;
+    }
     const batches =
       update.type === 'snapshot'
         ? [update.rows]
@@ -271,6 +250,37 @@ export class MarkArena {
         throw new Error('INVALID_MARK_IDENTITY: undeclared layer or LOD level');
       }
     }
+  }
+
+  /** Seed a fresh arena in contiguous slot order; later snapshots still reconcile identities. */
+  private initialize(batch: RowBatch): void {
+    this.validate(batch);
+    const indexes = indexInitialSnapshot(batch);
+    const count = batch.rowKeys.length;
+    this.grow(count);
+    for (const [name, target] of this.columns) {
+      const source = column(batch, name);
+      if (target instanceof BigInt64Array && source instanceof BigInt64Array) {
+        target.set(source);
+      } else if (
+        !(target instanceof BigInt64Array) &&
+        (source instanceof Int32Array || source instanceof Float64Array)
+      ) {
+        target.set(source);
+      } else {
+        throw new Error(`INVALID_TABLE_SCHEMA: incompatible ${name} array`);
+      }
+      getOrThrow(this.dirty, name).addRange(0, count);
+    }
+    this.slots = indexes.slots;
+    this.rowKeys = indexes.rowKeys;
+    this.physicalKeys = indexes.physicalKeys;
+    this.slotGroups = indexes.slotGroups;
+    this.members = indexes.members;
+    this.nextSlot = count;
+    this.active.fill(1, 0, count);
+    this.activeDirty.addRange(0, count);
+    for (const group of this.members.keys()) this.groupDirty.add(group);
   }
 
   /** Double capacity when needed, retaining all existing slot addresses. */

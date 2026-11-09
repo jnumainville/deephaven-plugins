@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
-/** Reject incomparable runs; gate relative CPU cost and achieved ingestion throughput. */
+/** Reject incomparable runs; gate startup, CPU cost and achieved ingestion throughput. */
 export function compare(baseline, candidate, tolerance = 0.2) {
   if (baseline.version !== 2 || candidate.version !== 2) {
     throw new Error('INCOMPARABLE_BENCHMARK: expected version 2 measurements');
@@ -26,6 +26,18 @@ export function compare(baseline, candidate, tolerance = 0.2) {
   }
   const changes = [];
   for (const [name, before, after, largerIsWorse] of [
+    [
+      'first_paint_ms',
+      baseline.startup?.first_paint_ms,
+      candidate.startup?.first_paint_ms,
+      true,
+    ],
+    [
+      'figure_open_to_completed_ms',
+      baseline.startup?.figure_open_to_completed_ms,
+      candidate.startup?.figure_open_to_completed_ms,
+      true,
+    ],
     [
       'cpu_ms/frame',
       baseline.metrics.stages.cpu_frame?.mean_ms,

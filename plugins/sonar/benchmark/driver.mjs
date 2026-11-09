@@ -23,6 +23,7 @@ const { values, positionals } = parseArgs({
     software: { type: 'boolean', default: false },
     headed: { type: 'boolean', default: false },
     output: { type: 'string' },
+    'cpu-profile': { type: 'string' },
     baseline: { type: 'string' },
     compare: { type: 'boolean', default: false },
     'assert-targets': { type: 'boolean', default: false },
@@ -204,6 +205,13 @@ async function run() {
         'HARDWARE_GPU_REQUIRED: use --software for a labeled software run, not hardware acceptance'
       );
     }
+    const profiler = values['cpu-profile']
+      ? await page.context().newCDPSession(page)
+      : undefined;
+    if (profiler) {
+      await profiler.send('Profiler.enable');
+      await profiler.send('Profiler.start');
+    }
     const opened = Date.now();
     await input.fill('sonar_benchmark = benchmark_figure');
     await input.dispatchEvent('keydown', {
@@ -242,6 +250,11 @@ async function run() {
     );
     const startup = await metrics(chart);
     startup.figure_open_to_completed_ms = Date.now() - opened;
+    if (profiler) {
+      const { profile } = await profiler.send('Profiler.stop');
+      await writeFile(values['cpu-profile'], JSON.stringify(profile));
+      await profiler.detach();
+    }
     await metrics(chart, true);
     const interaction = await chart.evaluate(
       (element, { seconds, scenario }) =>

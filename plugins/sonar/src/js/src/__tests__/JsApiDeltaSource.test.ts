@@ -6,6 +6,7 @@ import {
 import { readRowKey, readLong, joinInt64 } from '../model/int64';
 import { api, mockTable, tableData, marks } from './fixtures';
 import { deltaSourceContract } from './deltaSourceContract';
+import { PerformanceMonitor } from '../model/PerformanceMonitor';
 
 deltaSourceContract('JS API', () => {
   const { table, events, tableEvents } = mockTable();
@@ -117,3 +118,85 @@ it('reports invalid update intervals before opening a subscription', () => {
   expect(error.mock.calls[0][0].message).toContain('INVALID_UPDATE_INTERVAL');
   expect(table.subscribe).not.toHaveBeenCalled();
 });
+
+it.each([0, 3])(
+  'reads all %i immutable rows through one positional subscription',
+  size => {
+    const rows = marks(
+      Array.from({ length: size }, (_, i) => ({
+        id: BigInt('9223372036854775807') - BigInt(i),
+        group: BigInt('-9223372036854775807'),
+      }))
+    );
+    const { table, subscription, events, tableEvents } = mockTable(rows);
+    const viewport = jest.fn(() => subscription);
+    const immutable = {
+      ...table,
+      isRefreshing: false,
+      size,
+      createViewportSubscription: viewport,
+    };
+    const monitor = new PerformanceMonitor();
+    monitor.enabled = true;
+    const source = new JsApiDeltaSource(api, immutable, monitor, 500, 'marks');
+    const update = jest.fn();
+    const errors = jest.fn();
+    source.start(update, errors);
+    const data = tableData(rows);
+    Object.defineProperty(data, 'fullIndex', {
+      get: () => {
+        throw new Error('Immutable source must not read physical keys');
+      },
+    });
+    events.emit('updated', data);
+    expect(errors).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ type: 'snapshot', rows });
+    expect(viewport).toHaveBeenCalledWith({
+      columns: table.columns,
+      rows: { first: 0, last: Math.max(0, size - 1) },
+      updateIntervalMs: 500,
+    });
+    expect(table.subscribe).not.toHaveBeenCalled();
+    for (const [key] of jest.mocked(data.getData).mock.calls) {
+      expect(typeof key).toBe('number');
+    }
+    expect(monitor.snapshot().startup_ms).toEqual({
+      marks_subscribe: expect.any(Number),
+      marks_snapshot_received: expect.any(Number),
+      marks_snapshot_decoded: expect.any(Number),
+    });
+    events.emit('updated', data);
+    expect(update).toHaveBeenCalledTimes(1);
+    tableEvents.emit('disconnect', undefined);
+    expect(errors.mock.calls[0][0].message).toContain('TABLE_DISCONNECTED');
+    source.close();
+    expect(subscription.close).toHaveBeenCalledTimes(1);
+    expect(table.close).not.toHaveBeenCalled();
+    expect(events.listenerCount + tableEvents.listenerCount).toBe(0);
+  }
+);
+
+it.each([true, undefined])(
+  'keeps refreshing=%s tables on the physical-key delta path',
+  isRefreshing => {
+    const { table, events, subscription } = mockTable();
+    const viewport = jest.fn(() => subscription);
+    const source = new JsApiDeltaSource(api, {
+      ...table,
+      isRefreshing,
+      size: 2,
+      createViewportSubscription: viewport,
+    });
+    const update = jest.fn();
+    source.start(update, error => {
+      throw error;
+    });
+    const rows = marks([{ id: BigInt(1), key: 2 ** 40 }]);
+    events.emit('updated', tableData(rows));
+    expect(update).toHaveBeenCalledWith({ type: 'snapshot', rows });
+    expect(viewport).not.toHaveBeenCalled();
+    expect(table.subscribe).toHaveBeenCalledTimes(1);
+    source.close();
+  }
+);

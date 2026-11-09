@@ -132,6 +132,27 @@ it('rejects duplicate identities and malformed batches before changing data', ()
     arena.apply({ type: 'snapshot', rows: { ...invalid, columns } })
   ).toThrow('INVALID_TABLE_SCHEMA');
   expect(arena.size).toBe(0);
+  expect(arena.revision).toBe(0);
+  expect([...arena.groupIds()]).toEqual([]);
+  expect(arena.takeChanges()).toEqual({
+    resized: false,
+    columns: new Map(),
+    active: [],
+    groups: new Set(),
+  });
+  expect(() =>
+    arena.apply({
+      type: 'snapshot',
+      rows: marks([{ id: BigInt('-9223372036854775808') }]),
+    })
+  ).toThrow('INVALID_MARK_IDENTITY');
+  arena.apply({
+    type: 'snapshot',
+    rows: marks([{ id: BigInt(1), key: 2 ** 40 }]),
+  });
+  expect(arena.revision).toBe(1);
+  expect(arena.getSlot(0, BigInt(1))).toBe(0);
+  expect(arena.groupSlots(0, BigInt(7))).toEqual([0]);
 });
 
 it('applies a complete 10k-row modification batch in less than 50 ms', () => {

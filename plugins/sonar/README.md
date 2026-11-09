@@ -581,9 +581,11 @@ the next frame; generated chart chrome does not trigger a render-feedback loop.
 
 ## End-to-end benchmarks
 
-Build/install the plugin first, then run from the activated repository environment:
+Rebuild/install the plugin first (omit `--js` only when intentionally reusing
+existing JavaScript assets), then run from the activated repository environment:
 
 ```sh
+python tools/plugin_builder.py --js --reinstall sonar
 npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
   --scenario line_by --rows 1000000 --groups 40 --rate 10000 --headed
 npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
@@ -618,6 +620,9 @@ not the measured number of resulting marks applied by the client.
 - `--seconds`, `--port`, `--output`, and `--startup-timeout` control duration,
   ownership, JSON location, and bounded startup waiting (default 180 seconds).
   Relative output paths are relative to the command's working directory.
+- `--cpu-profile /absolute/startup.cpuprofile` captures Chromium CPU samples from
+  figure assignment through the first completed data frame. Open the file in
+  Chrome DevTools to inspect native JS API storage/decoding and Sonar work.
 - `--interval` experiments with native subscription batching, default 1000 ms.
   This preserves the JS API's existing cadence. Shorter is **not automatically
   faster**: every update still scans the complete physical-key index.
@@ -639,6 +644,8 @@ not the measured number of resulting marks applied by the client.
 | `metrics.stages.input_to_completion`         | Handled input to GPU completion, not display presentation             |
 | `startup.first_paint_ms`                     | Model construction to first GPU-completed data frame                  |
 | `startup.figure_open_to_completed_ms`        | Console assignment to observed first completed frame                  |
+| `startup.startup_ms`                        | First-occurrence model/spec/fetch/subscribe/receive/decode/apply/device/submit/complete milestones, relative to model construction |
+| `startup.stages.{marks,keys}_snapshot_column_*` | Initial per-column public-API extraction costs                     |
 | `metrics.vram_mb`                            | Owned GPU buffer MiB; excludes swapchain, textures, and driver memory |
 | `interaction`                                | Browser rAF cadence/gaps and main-thread long tasks during zoom       |
 
@@ -665,7 +672,7 @@ npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
 ```
 
 Comparison requires identical workloads and environments. It fails above 20%
-CPU-frame cost increase or ingestion throughput decrease; static scenarios skip
+startup or CPU-frame cost increase or ingestion throughput decrease; static scenarios skip
 the ingestion gate. [Benchmark CI](../../.github/workflows/benchmark-sonar.yml)
 runs real million-row line/scatter widgets on explicitly labeled software
 rendering, measures for 60 seconds, and compares against the previous successful
@@ -689,6 +696,31 @@ the strict 500 ms startup gate correctly failed.
 PR4 therefore keeps the correct public-API transport and documents its limit;
 shift-aware/off-main-thread transport and progressive loading remain follow-up
 work, not claimed renderer improvements.
+
+PR7a adds a dedicated first-snapshot arena initializer and uses one complete
+positional viewport subscription per **explicitly immutable** table. It still
+loads every row; this is not downsampling or a visible-window approximation.
+Refreshing tables retain the existing full-table, physical-key delta path;
+unknown refreshing status also uses that path. There remain exactly two
+steady-state data subscriptions. Later replacement snapshots retain identity
+diffing rather than rebuilding the arena.
+
+On the same M1 Max/Chromium 147/Deephaven 42.7 setup, a fresh native 1M-row static
+scatter improved from **18.61 s to 8.71 s** model-to-first-completed-frame:
+initial extraction fell from **9.39 s to 1.76 s**, and arena application from
+**0.96 s to 0.66 s**. These are individual runs, not a statistical guarantee.
+About **6.10 s still elapsed before the marks event** (server, transfer and native
+JS API materialization combined). PR7a's low-single-digit startup goal is **not
+met**, nor does this static-table optimization establish faster ticking startup.
+Public full-table reads expose individual cells, not typed-array chunks;
+bulk/shift-aware transport must move forward rather than treating a worker or
+renderer optimization as a solution to that remaining bottleneck.
+
+A repeat static run measured **8.72 s**. The final native 1M-row/40-group
+`line_by` run at 10k source rows/s measured **19.98 s** startup and **44.8
+completed fps** during five seconds of concurrent zoom, with eight delta
+batches applied and no browser errors. This verifies the retained ticking
+path, not a ticking-startup speedup; longer runs are needed for certification.
 
 ## Development
 

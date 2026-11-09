@@ -63,6 +63,7 @@ function setup(): {
 
 it('fetches exactly two exports once and becomes ready only after both snapshots', async () => {
   const { model, exports, markSource, keySource } = setup();
+  model.performance.enabled = true;
   const listener = jest.fn();
   model.subscribe(listener);
   await model.start();
@@ -71,10 +72,20 @@ it('fetches exactly two exports once and becomes ready only after both snapshots
   ).toEqual([1, 1]);
   markSource.emit({ type: 'snapshot', rows: marks([{ id: BigInt(1) }]) });
   expect(model.getState().status).toBe('loading');
+  expect(model.performance.snapshot().startup_ms.model_ready).toBeUndefined();
   keySource.emit({ type: 'snapshot', rows: keys([{ id: BigInt(7) }]) });
   expect(model.getState()).toEqual({ status: 'ready', rows: 1, keys: 1 });
   expect(model.keys.group(0, BigInt(7))).toBeDefined();
   expect(listener).toHaveBeenLastCalledWith(model.getState());
+  expect(model.performance.snapshot().startup_ms).toEqual({
+    model_start: expect.any(Number),
+    spec_ready: expect.any(Number),
+    marks_fetched: expect.any(Number),
+    keys_fetched: expect.any(Number),
+    marks_snapshot_applied: expect.any(Number),
+    keys_snapshot_applied: expect.any(Number),
+    model_ready: expect.any(Number),
+  });
   model.close();
 });
 
