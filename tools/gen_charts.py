@@ -76,6 +76,10 @@ def constructors() -> str:
                     "on_unhover",
                     "on_legend_click",
                     "on_legend_double_click",
+                    "on_double_click",
+                    "on_select",
+                    "on_deselect",
+                    "on_relayout",
                 )
             ],
             *[
@@ -106,6 +110,10 @@ def constructors() -> str:
             "        on_unhover: Callback when the pointer leaves a mark.",
             "        on_legend_click: Legend toggle callback; return False to cancel.",
             "        on_legend_double_click: Legend isolate callback; return False to cancel.",
+            "        on_double_click: Plot double-click callback.",
+            "        on_select: Box-selection summary callback.",
+            "        on_deselect: Callback when the selection is cleared.",
+            "        on_relayout: Settled zoom/pan range callback.",
             *[
                 f"        {channel}{suffix}: {descriptor.description if not suffix else 'Optional ' + suffix[1:] + ' configuration for ' + channel + '.'}"
                 for channel, descriptor in styles.STYLE_CHANNELS.items()
@@ -130,6 +138,8 @@ def constructors() -> str:
             "                hover_data=hover_data, on_click=on_click, on_hover=on_hover,",
             "                on_unhover=on_unhover, on_legend_click=on_legend_click,",
             "                on_legend_double_click=on_legend_double_click,",
+            "                on_double_click=on_double_click, on_select=on_select,",
+            "                on_deselect=on_deselect, on_relayout=on_relayout,",
             "                channels={"
             + ", ".join(f'"{c}": {c}' for c in chart.channels)
             + "},",

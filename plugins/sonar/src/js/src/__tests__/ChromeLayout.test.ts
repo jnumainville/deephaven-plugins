@@ -52,6 +52,7 @@ it('measures separate intrinsic lanes and coalesces updates without feedback', a
   const layout = new ChromeLayout(host, publish);
   jest.advanceTimersByTime(20);
   expect(publish).toHaveBeenLastCalledWith({
+    toolbarHeight: 0,
     legendWidth: 261,
     legendHeight: 88,
     lastWidth: 63,
@@ -79,8 +80,14 @@ it('measures separate intrinsic lanes and coalesces updates without feedback', a
   jest.advanceTimersByTime(20);
   expect(publish).toHaveBeenCalledTimes(2);
   expect(disconnect).toHaveBeenCalledTimes(1);
+  const toolbar = document.createElement('div');
+  toolbar.className = 'sonar-toolbar';
+  jest.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(rect(208, 28));
+  host.append(toolbar);
+  expect(measureChrome(host).toolbarHeight).toBe(36);
   host.replaceChildren();
   expect(measureChrome(host)).toEqual({
+    toolbarHeight: 0,
     legendWidth: 0,
     legendHeight: 0,
     lastWidth: 0,

@@ -127,7 +127,7 @@ export class StyleEncoding {
         );
       }
     }
-    const ranges: SlotRange[] = [];
+    const ranges: SlotRange[] = [...changes.active];
     for (const name of STYLE_NAMES) {
       const channel = this.layer.channels[name];
       if (channel === undefined) continue;

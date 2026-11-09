@@ -3,6 +3,7 @@ import type { Viewport } from './Backend';
 import type { Json } from '../spec/sonar-spec';
 
 export interface ChromeMeasurements {
+  readonly toolbarHeight?: number;
   readonly legendWidth: number;
   readonly legendHeight: number;
   readonly lastWidth: number;
@@ -25,6 +26,7 @@ export function rendererViewport(
       axis.offset + (axis.dimension === 'x' ? 44 : 64)
     );
   }
+  margins.top += measured?.toolbarHeight ?? 0;
   margins.right +=
     (measured?.colorbarWidth ?? colorbars * 80) + (measured?.lastWidth ?? 0);
   const legendWidth = measured?.legendWidth ?? 180;

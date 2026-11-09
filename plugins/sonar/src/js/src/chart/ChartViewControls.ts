@@ -1,0 +1,311 @@
+/* eslint-disable no-continue -- Skip hidden groups and unsupported positional channels in selection loops. */
+import type { SonarModel } from '../model/SonarModel';
+import type { SonarRenderer } from '../render/SonarRenderer';
+import { Selection } from '../render/Selection';
+import { StyleEncoding } from '../render/StyleEncoding';
+import { channelReader } from '../render/values';
+import { navigateScale, scaleValue } from '../render/AxisScale';
+import { positionChannels } from '../render/MarkChannels';
+import { normalized } from './HitValues';
+import {
+  axisRanges,
+  restoreView,
+  viewState,
+  type NavigationMode,
+  type ViewState,
+} from './ViewState';
+import type { ChartNavigation, PlotBox } from './ChartNavigation';
+
+type Model = Pick<SonarModel, 'spec' | 'arena' | 'keys'> &
+  Partial<Pick<SonarModel, 'events'>>;
+
+/** Own view state, selection and settled callbacks without new tables or subscriptions. */
+export class ChartViewControls {
+  private readonly selection = new Selection();
+
+  private timer?: ReturnType<typeof setTimeout>;
+
+  private readonly outline: HTMLDivElement;
+
+  private closed = false;
+
+  private readonly full: boolean;
+
+  /** Bind optional controls to the same renderer/navigation used for ordinary input. */
+  constructor(
+    private readonly element: HTMLDivElement,
+    private readonly model: Model,
+    private readonly renderer: () => SonarRenderer | undefined,
+    private readonly navigation: ChartNavigation,
+    private readonly invalidate: (data?: boolean) => void,
+    private readonly error: (error: Error) => void,
+    private readonly save: (state: ViewState) => void,
+    private initial?: ViewState
+  ) {
+    this.full =
+      model.spec?.options.interactive === undefined ||
+      model.spec.options.interactive === 'full';
+    this.outline = document.createElement('div');
+    this.outline.className = 'sonar-selection-box';
+    this.outline.hidden = true;
+    this.outline.dataset.testid = 'sonar-selection-box';
+    element.append(this.outline);
+    element.addEventListener('keydown', this.key);
+  }
+
+  /** Restore once after the renderer has inferred compatible axis types. */
+  restore(): void {
+    const renderer = this.renderer();
+    if (renderer === undefined || this.initial === undefined) return;
+    restoreView(renderer, this.initial);
+    this.navigation.mode =
+      this.initial.mode === 'select' && !this.full ? 'pan' : this.initial.mode;
+  }
+
+  /** Snapshot legend changes immediately and debounce expensive relayout callbacks. */
+  changed = (relayout = true): void => {
+    const renderer = this.renderer();
+    if (renderer === undefined || this.closed) return;
+    this.initial = viewState(renderer, this.navigation.mode);
+    this.save(this.initial);
+    if (!relayout) return;
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.send('on_relayout', {
+        pane: renderer.pane,
+        axes: axisRanges(renderer),
+        follow: false,
+      });
+    }, 250);
+  };
+
+  /** Reconcile semantic selections after removals, shifts and recycled slots. */
+  sync(): void {
+    const renderer = this.renderer();
+    if (renderer === undefined || this.model.arena === undefined) return;
+    this.selection.refresh(this.model.arena);
+    renderer.selected = this.selection.slots;
+  }
+
+  /** Switch drag behavior without touching data or geometry. */
+  setMode(mode: NavigationMode): void {
+    if (
+      this.model.spec?.options.interactive === 'static' ||
+      (mode === 'select' && !this.full)
+    ) {
+      return;
+    }
+    this.navigation.cancel();
+    this.navigation.mode = mode;
+    this.changed(false);
+  }
+
+  /** Return navigation to automatic ranges while retaining legend visibility. */
+  reset(): void {
+    this.renderer()?.reset();
+    this.invalidate();
+    this.changed();
+  }
+
+  /** Emit one plot double-click callback per participating layer. */
+  doubleClick = (point: { x: number; y: number }): void => {
+    this.send('on_double_click', point);
+  };
+
+  /** Render a captured box, then select semantic rows or zoom the participating axes. */
+  box = (
+    box: PlotBox | undefined,
+    complete: boolean,
+    mode: 'select' | 'zoom'
+  ): void => {
+    const renderer = this.renderer();
+    if (renderer === undefined) return;
+    if (box === undefined || complete) this.outline.hidden = true;
+    if (box === undefined) return;
+    const viewport = renderer.viewport(
+      this.element.clientWidth,
+      this.element.clientHeight
+    );
+    const minX = Math.min(box.x0, box.x1);
+    const maxX = Math.max(box.x0, box.x1);
+    const minY = Math.min(box.y0, box.y1);
+    const maxY = Math.max(box.y0, box.y1);
+    if (!complete) {
+      Object.assign(this.outline.style, {
+        left: `${viewport.x + minX * viewport.width}px`,
+        top: `${viewport.y + (1 - maxY) * viewport.height}px`,
+        width: `${(maxX - minX) * viewport.width}px`,
+        height: `${(maxY - minY) * viewport.height}px`,
+      });
+      this.outline.hidden = false;
+      return;
+    }
+    if (mode === 'zoom') {
+      if (maxX <= minX || maxY <= minY) return;
+      for (const axis of renderer.axes.values()) {
+        const low = axis.dimension === 'x' ? minX : minY;
+        const high = axis.dimension === 'x' ? maxX : maxY;
+        const scale = axis.manual ?? axis.automatic;
+        axis.manual = navigateScale(
+          scale,
+          0.5,
+          high - low,
+          (low + high) * 0.5 - 0.5
+        );
+      }
+      this.invalidate();
+      this.changed();
+      return;
+    }
+    const { arena } = this.model;
+    if (arena === undefined) return;
+    const slots: number[] = [];
+    const counts = new Map<
+      number,
+      { layer: number; groups: Record<string, string | null>[]; count: number }
+    >();
+    for (const group of renderer.groups.values()) {
+      if (renderer.hidden.has(group.id)) continue;
+      const layer = renderer.layers.get(group.layer);
+      if (layer === undefined) continue;
+      const channels = positionChannels(layer);
+      const xAxis = renderer.axes.get(layer.x_axis);
+      const yAxis = renderer.axes.get(layer.y_axis);
+      if (
+        channels.x === undefined ||
+        channels.y === undefined ||
+        xAxis === undefined ||
+        yAxis === undefined
+      ) {
+        continue;
+      }
+      const x = channelReader(arena, channels.x);
+      const y = channelReader(arena, channels.y);
+      let count = 0;
+      for (const slot of group.slots) {
+        const px = normalized(x(slot), xAxis);
+        const py = normalized(y(slot), yAxis);
+        if (
+          arena.active[slot] === 1 &&
+          px >= minX &&
+          px <= maxX &&
+          py >= minY &&
+          py <= maxY
+        ) {
+          slots.push(slot);
+          count += 1;
+        }
+      }
+      if (count === 0) continue;
+      const entry = counts.get(layer.id) ?? {
+        layer: layer.id,
+        groups: [],
+        count: 0,
+      };
+      entry.count += count;
+      const descriptor = this.model.keys.group(
+        layer.id,
+        group.group ?? BigInt(0)
+      );
+      entry.groups.push(
+        Object.fromEntries(
+          layer.by.map((name, i) => [name, descriptor?.by[i] ?? null])
+        )
+      );
+      counts.set(layer.id, entry);
+    }
+    this.selection.set(arena, slots);
+    renderer.selected = this.selection.slots;
+    for (const layer of renderer.layers.values()) {
+      if (!renderer.styles.has(layer.id)) {
+        renderer.styles.set(
+          layer.id,
+          new StyleEncoding(layer, arena, this.model.keys)
+        );
+      }
+    }
+    const ranges = Object.fromEntries(
+      [...renderer.axes].map(([id, axis]) => {
+        const scale = axis.manual ?? axis.automatic;
+        const low = axis.dimension === 'x' ? minX : minY;
+        const high = axis.dimension === 'x' ? maxX : maxY;
+        return [
+          id,
+          [low, high].map(t => {
+            const value = scaleValue(
+              scale,
+              scale.min + t * (scale.max - scale.min)
+            );
+            return typeof value === 'bigint' ? String(value) : value;
+          }),
+        ];
+      })
+    );
+    this.send('on_select', {
+      pane: renderer.pane,
+      ranges,
+      layers: [...counts.values()],
+    });
+    this.invalidate(true);
+  };
+
+  /** Clear selection explicitly; an empty selection remains distinct until cleared. */
+  clear(): void {
+    if (!this.full) return;
+    this.navigation.cancel();
+    this.selection.clear();
+    const renderer = this.renderer();
+    if (renderer !== undefined) renderer.selected = undefined;
+    this.send('on_deselect', { pane: renderer?.pane ?? 'p0' });
+    this.invalidate();
+  }
+
+  /** Route callbacks only to layers that actually registered the event. */
+  private send(name: string, payload: unknown): void {
+    for (const layer of this.model.spec?.layers ?? []) {
+      if (
+        !Array.isArray(layer.options.events) ||
+        !layer.options.events.includes(name)
+      ) {
+        continue;
+      }
+      if (this.model.events === undefined) {
+        this.error(new Error('EVENT_TRANSPORT_UNAVAILABLE'));
+        return;
+      }
+      this.model.events.send(name, layer.id, payload).catch(reason => {
+        if (!this.closed) {
+          this.error(
+            reason instanceof Error ? reason : new Error(String(reason))
+          );
+        }
+      });
+    }
+  }
+
+  /** Escape cancels the current selection without intercepting text entry controls. */
+  private key = (event: KeyboardEvent): void => {
+    if (
+      event.key !== 'Escape' ||
+      (event.target instanceof Element &&
+        event.target.closest('input, textarea, [contenteditable="true"]'))
+    ) {
+      return;
+    }
+    this.navigation.cancel();
+    this.clear();
+  };
+
+  /** Persist the last view and retire timers/listeners before renderer teardown. */
+  close(): void {
+    const renderer = this.renderer();
+    if (renderer !== undefined) {
+      this.save(viewState(renderer, this.navigation.mode));
+    }
+    this.closed = true;
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.element.removeEventListener('keydown', this.key);
+    this.outline.remove();
+  }
+}

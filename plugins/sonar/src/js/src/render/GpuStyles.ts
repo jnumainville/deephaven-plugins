@@ -18,6 +18,8 @@ export class GpuStyles {
 
   private size = 0;
 
+  private selected?: ReadonlySet<number>;
+
   private readonly symbols = new Map<string, number>();
 
   /** Locate a cached SVG mask inside the shared packed storage buffer. */
@@ -46,9 +48,11 @@ export class GpuStyles {
   sync(
     style: StyleEncoding,
     theme: SonarTheme,
-    groups: readonly DrawGroup[]
+    groups: readonly DrawGroup[],
+    selected?: ReadonlySet<number>
   ): GPUBuffer {
-    const capacity = style.hasRows ? style.arena.active.length : 0;
+    const capacity =
+      style.hasRows || selected !== undefined ? style.arena.active.length : 0;
     const stops = style.stops();
     const paths = [
       ...new Set(
@@ -96,9 +100,18 @@ export class GpuStyles {
     const themeSignature = JSON.stringify(theme);
     const themeChanged =
       this.theme !== themeSignature || this.resolveColor !== theme.resolveColor;
-    if (fresh || themeChanged || this.revision !== style.revision) {
+    const selectionChanged = this.selected !== selected;
+    if (
+      capacity > 0 &&
+      (fresh ||
+        themeChanged ||
+        selectionChanged ||
+        this.revision !== style.revision)
+    ) {
       const ranges =
-        fresh || themeChanged ? [{ start: 0, end: capacity }] : style.ranges;
+        fresh || themeChanged || selectionChanged
+          ? [{ start: 0, end: capacity }]
+          : style.ranges;
       const layers = style.arena.columns.get('Layer');
       for (const range of ranges) {
         const values = new Float32Array((range.end - range.start) * 8);
@@ -110,6 +123,9 @@ export class GpuStyles {
             continue;
           }
           values.set(style.row(slot, theme), (slot - range.start) * 8);
+          if (selected !== undefined && !selected.has(slot)) {
+            values[(slot - range.start) * 8 + 7] |= 4;
+          }
         }
         this.device.queue.writeBuffer(this.buffer, range.start * 32, values);
       }
@@ -136,6 +152,7 @@ export class GpuStyles {
     this.theme = themeSignature;
     this.resolveColor = theme.resolveColor;
     this.revision = style.revision;
+    this.selected = selected;
     return this.buffer;
   }
 

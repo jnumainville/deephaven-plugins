@@ -165,6 +165,13 @@ class InteractionTest(unittest.TestCase):
             {"hover_data": "Y"},
             {"crosshair": "yes"},
             {"legend": "bad"},
+            {"toolbar": "yes"},
+            {"context_menu": 1},
+            {"max_fps": 0},
+            {"max_fps": True},
+            {"max_fps": float("inf")},
+            {"render_on": "interval:0ms"},
+            {"render_on": "interval:2147483648ms"},
         ):
             with (
                 self.subTest(options=options),
@@ -188,6 +195,49 @@ class InteractionTest(unittest.TestCase):
             stream.on_data(
                 b'{"type":"EVENT","name":"on_click","layer":99,"request":1}', []
             )
+
+    def test_view_control_options_and_callbacks(self):
+        """Forward generated control callbacks and cadence through the real widget stream."""
+        source = empty_table(1).update(["X=ii", "Y=1.0"])
+        seen = []
+
+        def capture(payload):
+            """Record a view-control callback without allocating state tables."""
+            seen.append(payload)
+
+        figure = sn.scatter(
+            source,
+            "X",
+            "Y",
+            on_select=capture,
+            on_deselect=capture,
+            on_relayout=capture,
+            on_double_click=capture,
+            max_fps=10,
+            render_on="interval:250ms",
+            toolbar=True,
+            context_menu=False,
+        )
+        self.assertEqual({"marks", "keys"}, set(figure.tables))
+        self.assertEqual(10, figure.spec["options"]["max_fps"])
+        self.assertEqual("interval:250ms", figure.spec["options"]["render_on"])
+        stream = FigureType().create_client_connection(figure, Mock())
+        for name in ("on_select", "on_deselect", "on_relayout", "on_double_click"):
+            stream.on_data(
+                json.dumps(
+                    {
+                        "type": "EVENT",
+                        "name": name,
+                        "layer": 0,
+                        "request": 0,
+                        "payload": {"pane": "p0"},
+                    }
+                ).encode(),
+                [],
+            )
+        self.assertEqual([{"pane": "p0"}] * 4, seen)
+        with self.assertRaisesRegex(ValueError, "INVALID_OPTION"):
+            figure.update(max_fps=-1)
 
     def test_legend_highlight_options(self):
         """Persist explicit dimming controls in figure options through immutable updates."""

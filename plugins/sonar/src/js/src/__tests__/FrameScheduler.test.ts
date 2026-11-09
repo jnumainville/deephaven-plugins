@@ -52,3 +52,35 @@ it('ignores completion and failures from an old device after recovery or close',
   await Promise.resolve();
   expect(completed).not.toHaveBeenCalled();
 });
+
+it('caps scheduled frames, coalesces pending invalidations and cancels delayed work on close', () => {
+  jest.useFakeTimers();
+  let now = 0;
+  jest.spyOn(performance, 'now').mockImplementation(() => now);
+  const callbacks: FrameRequestCallback[] = [];
+  jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+    callbacks.push(callback);
+    return callbacks.length;
+  });
+  jest
+    .spyOn(window, 'cancelAnimationFrame')
+    .mockImplementation(() => undefined);
+  const draw = jest.fn();
+  const scheduler = new FrameScheduler(draw, 100);
+  scheduler.invalidate();
+  callbacks.shift()?.(0);
+  now = 20;
+  for (let i = 0; i < 10; i += 1) scheduler.invalidate();
+  expect(callbacks).toHaveLength(0);
+  now = 100;
+  jest.advanceTimersByTime(80);
+  callbacks.shift()?.(100);
+  expect(draw).toHaveBeenCalledTimes(2);
+  now = 110;
+  scheduler.invalidate();
+  scheduler.close();
+  jest.runOnlyPendingTimers();
+  expect(callbacks).toHaveLength(0);
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});

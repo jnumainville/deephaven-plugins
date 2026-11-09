@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Callable
 from dataclasses import dataclass
+import math
+import re
 
 from deephaven import agg
 from deephaven.execution_context import ExecutionContext, get_exec_ctx
@@ -19,6 +21,10 @@ EVENTS = (
     "on_unhover",
     "on_legend_click",
     "on_legend_double_click",
+    "on_double_click",
+    "on_select",
+    "on_deselect",
+    "on_relayout",
 )
 STATS = ("last", "min", "max", "avg", "sum", "count")
 
@@ -61,6 +67,8 @@ def validate_options(options: Mapping[str, Json]) -> None:
         "legend_search",
         "performance_hud",
         "style_persistent",
+        "toolbar",
+        "context_menu",
     ):
         if name in options and not isinstance(options[name], bool):
             raise SonarError("INVALID_OPTION", f"{name} must be a boolean")
@@ -89,6 +97,23 @@ def validate_options(options: Mapping[str, Json]) -> None:
         )
     if "hover_template" in options and not isinstance(options["hover_template"], str):
         raise SonarError("INVALID_OPTION", "hover_template must be a string")
+    fps = options.get("max_fps")
+    if "max_fps" in options and (
+        isinstance(fps, bool)
+        or not isinstance(fps, (int, float))
+        or not math.isfinite(fps)
+        or fps <= 0
+    ):
+        raise SonarError("INVALID_OPTION", "max_fps must be a positive finite number")
+    cadence = options.get("render_on", "tick")
+    if cadence != "tick" and (
+        not isinstance(cadence, str)
+        or re.fullmatch(r"interval:[1-9]\d*ms", cadence) is None
+        or int(cadence[9:-2]) > 2147483647
+    ):
+        raise SonarError(
+            "INVALID_OPTION", "render_on must be tick or interval:<positive integer>ms"
+        )
 
 
 def requested_stats(layer: Layer, figure: Mapping[str, Json]) -> tuple[str, ...]:

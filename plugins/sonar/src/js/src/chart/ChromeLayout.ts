@@ -3,6 +3,7 @@ import type { ChromeMeasurements } from '../render/RendererViewport';
 /** Intrinsic widths do not depend on the plot's current reserved margins. */
 export function measureChrome(host: HTMLDivElement): ChromeMeasurements {
   const legend = host.querySelector('.sonar-legend')?.getBoundingClientRect();
+  const toolbar = host.querySelector('.sonar-toolbar')?.getBoundingClientRect();
   const colorbars = host
     .querySelector('.sonar-colorbars')
     ?.getBoundingClientRect();
@@ -10,6 +11,7 @@ export function measureChrome(host: HTMLDivElement): ChromeMeasurements {
     text => text.getBoundingClientRect().width
   );
   return {
+    toolbarHeight: toolbar === undefined ? 0 : Math.ceil(toolbar.height) + 8,
     legendWidth: legend === undefined ? 0 : Math.ceil(legend.width) + 8,
     legendHeight: legend === undefined ? 0 : Math.ceil(legend.height) + 8,
     lastWidth: widths.length === 0 ? 0 : Math.ceil(Math.max(...widths)) + 8,
@@ -54,7 +56,7 @@ export class ChromeLayout {
   private observe(): void {
     const next = new Set(
       this.host.querySelectorAll(
-        '.sonar-legend, .sonar-last-values text, .sonar-colorbars'
+        '.sonar-toolbar, .sonar-legend, .sonar-last-values text, .sonar-colorbars'
       )
     );
     for (const target of this.targets) {
@@ -85,6 +87,10 @@ export class ChromeLayout {
       this.host.style.setProperty(
         '--sn-legend-dock-width',
         `${rightLegend ? measured.legendWidth : 0}px`
+      );
+      this.host.style.setProperty(
+        '--sn-toolbar-height',
+        `${measured.toolbarHeight ?? 0}px`
       );
       this.publish(measured);
     });

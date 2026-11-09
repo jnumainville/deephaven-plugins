@@ -4,11 +4,17 @@ import type { WidgetComponentProps } from '@deephaven/plugin';
 import { SonarModel, type ModelState } from './model/SonarModel';
 import type { WidgetHandle } from './transport/jsapi/JsApiEvents';
 import SonarChart from './chart/SonarChart';
+import type { ViewState } from './chart/ViewState';
 
 /** Own one widget/model and mount the chart only after both initial snapshots arrive. */
 export default function SonarView({
   fetch,
-}: WidgetComponentProps<WidgetHandle>): JSX.Element {
+  savedView,
+  saveView,
+}: WidgetComponentProps<WidgetHandle> & {
+  savedView?: ViewState;
+  saveView?: (view: ViewState) => void;
+}): JSX.Element {
   const api = useApi();
   const [readyModel, setReadyModel] = useState<SonarModel>();
   const [state, setState] = useState<ModelState>({
@@ -73,6 +79,8 @@ export default function SonarView({
     return (
       <SonarChart
         model={readyModel}
+        savedView={savedView}
+        saveView={saveView}
         onError={error => {
           readyModel.close();
           setState({ status: 'error', rows: 0, keys: 0, error });

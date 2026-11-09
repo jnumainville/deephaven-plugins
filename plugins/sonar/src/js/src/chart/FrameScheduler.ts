@@ -10,16 +10,42 @@ export class FrameScheduler {
 
   private closed = false;
 
+  private lastFrame = -Infinity;
+
+  private timer?: ReturnType<typeof setTimeout>;
+
   /** Bind scheduling to one chart's draw callback, independent of data ownership. */
-  constructor(private readonly draw: () => void) {}
+  constructor(
+    private readonly draw: () => void,
+    private readonly interval = 0
+  ) {}
 
   /** Retain the latest invalidation rather than queuing stale GPU work. */
   invalidate(): void {
     this.requested = true;
-    if (this.closed || this.busy || this.frame !== undefined) return;
+    if (
+      this.closed ||
+      this.busy ||
+      this.frame !== undefined ||
+      this.timer !== undefined
+    ) {
+      return;
+    }
+    const remaining = this.interval - (performance.now() - this.lastFrame);
+    if (remaining > 0) {
+      this.timer = setTimeout(
+        () => {
+          this.timer = undefined;
+          this.invalidate();
+        },
+        Math.min(2147483647, Math.ceil(remaining))
+      );
+      return;
+    }
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
       this.requested = false;
+      this.lastFrame = performance.now();
       this.draw();
     });
   }
@@ -51,6 +77,8 @@ export class FrameScheduler {
     this.busy = false;
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined;
   }
 
   /** Stop scheduling and invalidate late asynchronous completion callbacks. */

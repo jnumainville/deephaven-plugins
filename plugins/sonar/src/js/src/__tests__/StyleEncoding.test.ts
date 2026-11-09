@@ -191,3 +191,44 @@ it('keeps literal group styles out of row storage and rejects invalid mapped out
   invalid.update(arena.takeChanges());
   expect(() => invalid.row(0, theme)).toThrow('INVALID_STYLE');
 });
+
+it('does not upload dirty row ranges after selection-only storage is released', () => {
+  const { layer, arena, dictionary } = styled();
+  const encoding = new StyleEncoding(
+    {
+      ...layer,
+      channels: { x: layer.channels.x, y: layer.channels.y },
+      options: {},
+    },
+    arena,
+    dictionary
+  );
+  encoding.update(arena.takeChanges());
+  const writeBuffer = jest.fn();
+  const createBuffer = jest.fn(
+    () => ({ destroy: jest.fn() }) as Partial<GPUBuffer> as GPUBuffer
+  );
+  const device: Partial<GPUDevice> = {
+    createBuffer,
+    queue: { writeBuffer } as Partial<GPUQueue> as GPUQueue,
+    limits: {
+      maxBufferSize: 1_000_000,
+      maxStorageBufferBindingSize: 1_000_000,
+    } as GPUSupportedLimits,
+  };
+  const gpu = new GpuStyles(device as GPUDevice);
+  gpu.sync(encoding, theme, [], new Set([0]));
+  expect(gpu.rampOffset).toBeGreaterThan(0);
+  gpu.sync(encoding, theme, []);
+  expect(gpu.rampOffset).toBe(0);
+  writeBuffer.mockClear();
+  arena.apply(delta(marks([{ id: BigInt(3), key: 2, y: 3 }]), marks([])));
+  encoding.update(arena.takeChanges());
+  expect(encoding.ranges.length).toBeGreaterThan(0);
+  gpu.sync(encoding, theme, []);
+  expect(writeBuffer).not.toHaveBeenCalled();
+  gpu.sync(encoding, theme, [], new Set([2]));
+  expect(gpu.rampOffset).toBeGreaterThan(0);
+  expect(writeBuffer).toHaveBeenCalled();
+  gpu.dispose();
+});

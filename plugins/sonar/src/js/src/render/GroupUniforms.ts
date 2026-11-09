@@ -84,5 +84,6 @@ export function groupUniforms(
     [group.geometry.capacity, group.geometry.start, group.geometry.count],
     48
   );
+  integers[51] = frame.selected === undefined ? 0 : 1;
   return integers[37];
 }

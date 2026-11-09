@@ -64,7 +64,8 @@ export class ChartInteractions {
     private readonly format: () => TickFormatter,
     private readonly invalidate: () => void,
     private readonly publish: (chrome: InteractionChrome) => void,
-    private readonly error: (reason: Error) => void
+    private readonly error: (reason: Error) => void,
+    private readonly viewChanged: () => void = () => undefined
   ) {
     if (model.arena === undefined) return;
     const options = model.spec?.options ?? {};
@@ -79,7 +80,13 @@ export class ChartInteractions {
           Array.isArray(layer.options.events) &&
           layer.options.events.includes('on_click')
       ) === true;
-    if (hovering || clicks || options.last_value_labels === true) {
+    if (
+      hovering ||
+      clicks ||
+      options.last_value_labels === true ||
+      options.context_menu === true ||
+      (full && options.context_menu !== false)
+    ) {
       this.queries = new HoverQueries(
         renderer,
         backend,
@@ -103,6 +110,20 @@ export class ChartInteractions {
 
   sync(changes: ArenaChanges): void {
     this.queries?.sync(changes);
+  }
+
+  /** Resolve the actual context-click position, never a stale last-hover result. */
+  async contextHit(x: number, y: number): Promise<HitResult | undefined> {
+    if (this.closed || this.navigation.point(x, y) === undefined) {
+      return undefined;
+    }
+    const rect = this.element.getBoundingClientRect();
+    const hits = await this.queries?.closest(
+      x - rect.left,
+      y - rect.top,
+      window.devicePixelRatio || 1
+    );
+    return this.closed ? undefined : hits?.[0];
   }
 
   /** Publish live dictionary statistics and last labels only after a successful frame. */
@@ -174,6 +195,7 @@ export class ChartInteractions {
       else renderer.hidden.add(id);
       this.generation += 1;
       this.invalidate();
+      this.viewChanged();
     } catch (reason) {
       if (!this.closed) {
         this.error(
@@ -326,6 +348,8 @@ export class ChartInteractions {
   private click = async (event: MouseEvent): Promise<void> => {
     if (
       this.pressed === undefined ||
+      event.shiftKey ||
+      this.navigation.mode !== 'pan' ||
       Math.hypot(
         event.clientX - this.pressed.x,
         event.clientY - this.pressed.y

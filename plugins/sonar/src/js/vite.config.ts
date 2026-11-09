@@ -17,6 +17,8 @@ export default defineConfig(({ mode }) => ({
         'react-redux',
         '@deephaven/jsapi-bootstrap',
         '@deephaven/plugin',
+        '@deephaven/dashboard-core-plugins',
+        '@deephaven/icons',
       ],
     },
   },

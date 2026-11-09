@@ -38,7 +38,7 @@ restored = sn.from_spec(figure.spec, figure.tables)
   arrive in later PRs.
 - Styling channels, group maps and ordered group rules are implemented below.
   Hover, legend controls and mark/hover/legend callbacks are implemented below.
-  Selection, toolbar controls and persisted interaction state arrive in PR8.
+  Selection, navigation/export tools and saved panel views are implemented below.
 - `spec` reads return detached JSON dictionaries. Assigning `figure.spec`
   validates a replacement; use `from_spec` to construct a separate value.
 - `close()` is idempotent and releases this figure's exports. Composed and
@@ -311,9 +311,10 @@ interactive = sn.line(
   build asynchronously in bounded chunks on first use, with a loading message.
   X/membership changes refresh affected indices; y-only ticks need no rebuild.
   Pointer lookup uses binary searches, not scans of the source table.
-  Move into the tooltip to hold the current hover list, then scroll with the
-  mouse wheel/trackpad. The tooltip is also keyboard-focusable for scrolling.
-  Scrolling over it does not zoom the chart; moving back onto the plot resumes hover.
+  Tooltips anchor to data rather than chasing the pointer, and ordinary labels
+  do not intercept mouse input. Unified lists anchor vertically near the plot
+  top. Only overflowing lists accept pointer/keyboard scrolling; scrolling over
+  them does not zoom the chart. Moving back onto the plot resumes hover.
 - `hover_data=[...]` adds requested columns to existing typed mark slots and
   category dictionaries. String details remain dictionary encoded; there are
   still exactly two tables/subscriptions. `hover_text="Column"` is also a channel.
@@ -324,7 +325,9 @@ interactive = sn.line(
   tooltips without disabling hover. `hover=False` disables hover queries.
   `interactive="view"` disables hover/picking by default while retaining
   zoom/pan; `"static"` also disables navigation. An explicit hover mode overrides
-  the preset. Other PR8 interaction controls are not implemented yet.
+  the preset. Selection is available only in full mode. The toolbar defaults on
+  for full/view and off for static; the context menu defaults on only for full.
+  `toolbar=False` and `context_menu=False` independently disable those surfaces.
 - Legend click toggles a trace, double-click isolates it (again restores all),
   and legend hover highlights it. `legend_highlight=False` disables only legend
   highlighting; `legend_dim_opacity=0.3` (default, range 0–1) sets the multiplier
@@ -364,6 +367,50 @@ interactive = sn.line(
   and `group`; returning literal `False` cancels the default action. Only an
   installed callback sends messages; only legend cancellation requires an
   acknowledgement. Callback/transport errors are surfaced, not ignored.
+
+### Navigation, selection and export
+
+- Wheel zooms around the pointer; Shift/Alt constrain it to x/y. Drag the plot
+  to pan, or drag an axis to zoom that axis alone. Dragging near an axis end
+  stretches it while anchoring the opposite end. Double-click or Reset restores
+  automatic ranges.
+- The icon toolbar occupies a reserved top-right lane outside the plot, with
+  accessible labels and hover titles. It switches pan/box-zoom/box-select modes,
+  resets ranges, clears
+  selection, downloads PNG and enters/exits fullscreen. Shift-drag selects in
+  full mode without changing the active mode. Escape cancels a drag and clears
+  selection. Selection tests row anchor positions inside the box, not complete
+  glyph/segment intersections. Other rows retain their styles with alpha
+  multiplied by 0.3. Selected semantic row identities survive modifications and
+  shifts; removed rows and recycled slots cannot inherit selection.
+- Right-click offers reset/PNG and, when a mark is hit at that exact position,
+  copy values/group or hide group. Clipboard/fullscreen permission failures
+  remain visible and dismissible without disabling the chart.
+- PNG captures the current-resolution marks, grid/axes and visible legend
+  labels/statistics/swatches/colorbars at device-pixel resolution, respecting
+  label ellipsis, clipping and hidden-group opacity. Toolbars,
+  tooltips and scrollbars are omitted. It is not a screenshot of arbitrary
+  host CSS: shadows, complex custom backgrounds and offscreen legend rows
+  are not reproduced.
+- Saved dashboard **panel layouts** retain manual axis ranges (including exact
+  int64 origins), hidden groups and drag mode. Automatic axes remain automatic;
+  selection/data rows are not serialized. Saving/loading uses the host's
+  `panelState` contract, not local storage or a new table. This does not make
+  unsaved IDE panels survive a browser refresh. Embedded component consumers
+  can supply `savedView`/`saveView`; they own their persistence boundary.
+- `on_double_click` receives normalized `x/y`; `on_select` receives
+  `{pane, ranges, layers: [{layer, groups, count}]}` with exact int64 ranges
+  as decimal strings. `on_deselect` receives `{pane}`. `on_relayout` fires
+  250 ms after navigation settles with `{pane, axes, follow: False}`. Mode
+  and legend changes persist without producing false relayout events.
+  Events use the existing bounded widget messages; oversized selection
+  summaries fail explicitly rather than silently truncating.
+- `max_fps=10` caps scheduled redraws without changing subscriptions or
+  dropping table deltas. `render_on="interval:250ms"` coalesces data-driven
+  redraws; `"tick"` is the default. Interactions remain responsive and can
+  flush the latest accumulated data early. Hidden/unchanged charts do not
+  continuously animate. Follow/pause/range buttons remain PR11 work; the host
+  "open as table" accessibility fallback remains PR36 work.
 
 The default legend is borderless and theme-native, with rounded swatches,
 soft hover backgrounds, and muted statistic captions above aligned numeric
@@ -525,7 +572,7 @@ as evidence of end-to-end ingestion performance.
 Disconnects are terminal with an explicit reopen instruction; automatic
 reconnection is not implemented. Interaction `EVENT` messages are accepted;
 legend callbacks use bounded `EVENT_RESULT` acknowledgements with no references.
-Live spec patches are explicitly rejected. Selection and generated LOD remain later PRs.
+Live spec patches are explicitly rejected. Generated LOD remains a later PR.
 
 ## Renderer and browser boundary
 

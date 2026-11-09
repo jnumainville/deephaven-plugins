@@ -1,4 +1,5 @@
 /* eslint jsx-a11y/no-noninteractive-tabindex: ["error", { "roles": ["tooltip"] }] */
+import { useEffect, useRef, useState } from 'react';
 import type { InteractionChrome } from './ChartInteractions';
 import type { ChartChrome } from './Axes';
 import { tooltipText } from './HitValues';
@@ -10,6 +11,7 @@ export default function HoverOverlay({
   chrome,
   crosshair,
   tooltip,
+  unified = false,
   template,
   className,
   format,
@@ -18,12 +20,33 @@ export default function HoverOverlay({
   chrome: ChartChrome;
   crosshair: boolean;
   tooltip: boolean;
+  unified?: boolean;
   template?: string;
   className?: string;
   format: TickFormatter;
 }): JSX.Element {
   const { pointer, hits } = state;
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  const visible = pointer !== undefined;
   const v = chrome.viewport;
+  const first = hits[0];
+  const anchorX =
+    first === undefined ? pointer?.x ?? v.x : v.x + first.x * v.width;
+  let anchorY =
+    first === undefined ? pointer?.y ?? v.y : v.y + (1 - first.y) * v.height;
+  if (unified) anchorY = v.y;
+  useEffect(() => {
+    const element = tooltipRef.current;
+    if (element === null) return undefined;
+    /** Only overflowing lists need to intercept the pointer for scrolling. */
+    const measure = (): void =>
+      setScrollable(element.scrollHeight > element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hits, visible, state.loading, chrome.height]);
   const rightAxis = Math.max(
     0,
     ...chrome.axes
@@ -70,15 +93,17 @@ export default function HoverOverlay({
         tooltip &&
         (hits.length > 0 || state.loading) && (
           <div
+            ref={tooltipRef}
             className={`sonar-tooltip ${className ?? ''}`}
             role="tooltip"
             data-sonar-chrome="tooltip"
-            tabIndex={0}
+            tabIndex={scrollable ? 0 : undefined}
+            data-scrollable={scrollable}
             aria-label="Chart hover details"
             data-testid="sonar-tooltip"
             style={{
-              left: Math.min(pointer.x + 8, Math.max(0, chrome.width - 220)),
-              top: Math.min(pointer.y + 8, Math.max(0, chrome.height - 240)),
+              left: Math.min(anchorX + 12, Math.max(0, chrome.width - 220)),
+              top: Math.min(anchorY + 8, Math.max(0, chrome.height - 240)),
               maxHeight: Math.min(240, chrome.height),
             }}
           >

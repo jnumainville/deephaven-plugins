@@ -32,6 +32,10 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
     on_unhover: Callback | None = None,
     on_legend_click: Callback | None = None,
     on_legend_double_click: Callback | None = None,
+    on_double_click: Callback | None = None,
+    on_select: Callback | None = None,
+    on_deselect: Callback | None = None,
+    on_relayout: Callback | None = None,
     **options: Option,
 ) -> Figure:
     """Create any mark kind with arbitrary column channels.
@@ -59,6 +63,10 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
             "on_unhover": on_unhover,
             "on_legend_click": on_legend_click,
             "on_legend_double_click": on_legend_double_click,
+            "on_double_click": on_double_click,
+            "on_select": on_select,
+            "on_deselect": on_deselect,
+            "on_relayout": on_relayout,
         }
     )
     properties: dict[str, Option] = {}
@@ -93,6 +101,7 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
                 "hover",
                 "hover_template",
                 "legend",
+                "render_on",
             )
         ):
             mapping[name] = value
@@ -126,6 +135,10 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
             "style_persistent",
             "legend_dim_opacity",
             "hover_template",
+            "toolbar",
+            "context_menu",
+            "max_fps",
+            "render_on",
         )
         and not isinstance(value, (Axis, Table))
     }

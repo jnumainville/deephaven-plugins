@@ -65,6 +65,7 @@ export interface LayerFrame {
   readonly highlighted?: string;
   readonly dimOpacity?: number;
   readonly styleSlots?: ReadonlyMap<bigint, number>;
+  readonly selected?: ReadonlySet<number>;
 }
 
 /** Narrow rendering seam shared by the GPU implementation and deterministic tests. */

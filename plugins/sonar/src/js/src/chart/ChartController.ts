@@ -14,6 +14,10 @@ import { RenderErrors } from './RenderErrors';
 import { ChartNavigation } from './ChartNavigation';
 import { ChromeLayout } from './ChromeLayout';
 import { ChartInteractions, type InteractionChrome } from './ChartInteractions';
+import { ChartViewControls } from './ChartViewControls';
+import { renderCadence } from './RenderCadence';
+import type { ViewState } from './ViewState';
+import { exportPng } from './exportPng';
 
 export type TickFormatter = (axis: ChartAxis, value: Scalar) => string;
 
@@ -25,7 +29,18 @@ export class ChartController {
 
   private backend?: WebGpuBackend;
 
-  private readonly scheduler = new FrameScheduler(() => this.draw());
+  private readonly scheduler: FrameScheduler;
+
+  private tickTimer?: ReturnType<typeof setTimeout>;
+
+  private lastTick = -Infinity;
+
+  readonly controls: ChartViewControls;
+
+  private captures: {
+    resolve: (value: string) => void;
+    reject: (error: Error) => void;
+  }[] = [];
 
   private inputAt?: number;
 
@@ -38,6 +53,8 @@ export class ChartController {
   private themeDirty = true;
 
   private dataDirty = true;
+
+  private restorePending = true;
 
   private theme?: SonarTheme;
 
@@ -70,8 +87,12 @@ export class ChartController {
     private readonly publish: (chrome: ChartChrome) => void,
     private readonly onError: (error: Error) => void,
     onVisualError: (error: Error | undefined) => void,
-    onInteraction: (chrome: InteractionChrome) => void = () => undefined
+    onInteraction: (chrome: InteractionChrome) => void = () => undefined,
+    savedView?: ViewState,
+    saveView: (view: ViewState) => void = () => undefined
   ) {
+    const cadence = renderCadence(model.spec?.options ?? {});
+    this.scheduler = new FrameScheduler(() => this.draw(), cadence.frame);
     model.performance.markStartup('controller_created');
     this.errors = new RenderErrors(error => this.fail(error), onVisualError);
     this.chromeLayout = new ChromeLayout(element, value => {
@@ -87,7 +108,25 @@ export class ChartController {
       () => {
         if (model.performance.enabled) this.inputAt ??= performance.now();
       },
-      model.spec?.options.interactive !== 'static'
+      model.spec?.options.interactive !== 'static',
+      () => this.controls.changed(),
+      (box, complete, mode) => this.controls.box(box, complete, mode),
+      point => this.controls.doubleClick(point),
+      model.spec?.options.interactive === undefined ||
+        model.spec.options.interactive === 'full'
+    );
+    this.controls = new ChartViewControls(
+      element,
+      model,
+      () => this.renderer,
+      this.navigation,
+      (data = false) => {
+        this.dataDirty ||= data;
+        this.invalidate();
+      },
+      error => this.errors.report(error),
+      saveView,
+      savedView
     );
     this.interactions = new ChartInteractions(
       element,
@@ -99,7 +138,8 @@ export class ChartController {
       () => this.format,
       this.invalidate,
       onInteraction,
-      error => this.errors.report(error)
+      error => this.errors.report(error),
+      () => this.controls.changed(false)
     );
     const observer = new ResizeObserver(entries => {
       const rect = entries[0]?.contentRect;
@@ -123,7 +163,17 @@ export class ChartController {
         } else if (state.status === 'closed') this.close();
         else {
           this.dataDirty = true;
-          this.invalidate();
+          const wait = cadence.tick - (performance.now() - this.lastTick);
+          if (wait <= 0 || this.renderer === undefined) {
+            this.lastTick = performance.now();
+            this.invalidate();
+          } else if (this.tickTimer === undefined) {
+            this.tickTimer = setTimeout(() => {
+              this.tickTimer = undefined;
+              this.lastTick = performance.now();
+              this.invalidate();
+            }, wait);
+          }
         }
       })
     );
@@ -201,6 +251,7 @@ export class ChartController {
       this.model.performance.markStartup('renderer_ready');
       this.renderer.chromeMeasurements = this.chromeLayout.measurements;
       this.renderer.onSync = changes => this.interactions.sync(changes);
+      this.restorePending = true;
       this.dataDirty = true;
       this.invalidate();
     } catch (error) {
@@ -234,8 +285,13 @@ export class ChartController {
         this.themeDirty = false;
       }
       if (this.dataDirty) {
+        this.controls.sync();
         const syncAt = monitor.enabled ? performance.now() : 0;
         this.renderer.sync();
+        if (this.restorePending) {
+          this.controls.restore();
+          this.restorePending = false;
+        }
         monitor.record('sync_upload', performance.now() - syncAt);
         this.dataDirty = false;
       }
@@ -278,6 +334,10 @@ export class ChartController {
       const { inputAt } = this;
       const { generation: measurement } = monitor;
       monitor.markStartup('first_frame_submitted');
+      if (this.captures.length > 0) {
+        const pixels = this.canvas.toDataURL('image/png');
+        this.captures.splice(0).forEach(capture => capture.resolve(pixels));
+      }
       this.inputAt = undefined;
       assertNotNull(this.backend, 'RENDERER_NOT_READY');
       this.scheduler.submitted(
@@ -298,9 +358,29 @@ export class ChartController {
       );
       this.errors.clear();
     } catch (error) {
+      this.captures
+        .splice(0)
+        .forEach(capture =>
+          capture.reject(
+            error instanceof Error ? error : new Error(String(error))
+          )
+        );
       this.errors.report(error);
     }
   };
+
+  /** Capture marks in the rendering task before the browser discards its canvas texture. */
+  async png(): Promise<Blob> {
+    if (this.closed) throw new Error('RENDERER_CLOSED: cannot export');
+    if (this.element.clientWidth <= 0 || this.element.clientHeight <= 0) {
+      throw new Error('PNG_EXPORT_FAILED: chart has no visible size');
+    }
+    const marks = await new Promise<string>((resolve, reject) => {
+      this.captures.push({ resolve, reject });
+      this.invalidate();
+    });
+    return exportPng(this.element, marks);
+  }
 
   private benchmark = (event: Event): void => {
     if (!this.model.performance.enabled || !(event instanceof CustomEvent)) {
@@ -324,6 +404,13 @@ export class ChartController {
     this.closed = true;
     this.generation += 1;
     this.scheduler.close();
+    this.captures
+      .splice(0)
+      .forEach(capture =>
+        capture.reject(new Error('RENDERER_CLOSED: export cancelled'))
+      );
+    if (this.tickTimer !== undefined) clearTimeout(this.tickTimer);
+    this.controls.close();
     this.cleanup.forEach(remove => remove());
     this.releaseDeviceEvents?.();
     this.renderer?.dispose();

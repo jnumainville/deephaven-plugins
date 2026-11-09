@@ -1,8 +1,27 @@
 import type { SonarRenderer } from '../render/SonarRenderer';
+import { navigateScale } from '../render/AxisScale';
+import type { NavigationMode } from './ViewState';
+
+export interface PlotBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
 
 /** Canvas navigation ignores DOM chrome and owns pointer capture only during a pan. */
 export class ChartNavigation {
-  private drag?: { id: number; x: number; y: number };
+  private drag?: {
+    id: number;
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
+    axis?: string;
+    box?: 'select' | 'zoom';
+  };
+
+  mode: NavigationMode = 'pan';
 
   constructor(
     private readonly element: HTMLDivElement,
@@ -10,7 +29,18 @@ export class ChartNavigation {
     private readonly size: () => readonly [number, number],
     private readonly invalidate: () => void,
     private readonly input: () => void,
-    private readonly enabled: boolean
+    private readonly enabled: boolean,
+    private readonly changed: () => void = () => undefined,
+    private readonly box: (
+      box: PlotBox | undefined,
+      complete: boolean,
+      mode: 'select' | 'zoom'
+    ) => void = () => undefined,
+    private readonly doubleClick: (point: {
+      x: number;
+      y: number;
+    }) => void = () => undefined,
+    private readonly selectionEnabled = true
   ) {
     if (!enabled) return;
     element.addEventListener('wheel', this.wheel, { passive: false });
@@ -24,6 +54,17 @@ export class ChartNavigation {
 
   get dragging(): boolean {
     return this.drag !== undefined;
+  }
+
+  /** Cancel pointer capture and box chrome, including Escape during a drag. */
+  cancel(): void {
+    const { drag } = this;
+    this.drag = undefined;
+    if (drag === undefined) return;
+    if (drag.box !== undefined) this.box(undefined, false, drag.box);
+    if (this.element.hasPointerCapture(drag.id)) {
+      this.element.releasePointerCapture(drag.id);
+    }
   }
 
   point(x: number, y: number): { x: number; y: number } | undefined {
@@ -64,17 +105,35 @@ export class ChartNavigation {
     );
     this.renderer()?.navigate(point.x, point.y, factor, 0, 0, dimension);
     this.invalidate();
+    this.changed();
   };
 
   private down = (event: PointerEvent): void => {
+    const axis =
+      event.target instanceof Element
+        ? event.target
+            .closest('[data-sonar-axis]')
+            ?.getAttribute('data-sonar-axis') ?? undefined
+        : undefined;
     if (
-      ChartNavigation.chrome(event) ||
       event.button !== 0 ||
-      this.point(event.clientX, event.clientY) === undefined
+      (axis === undefined &&
+        (ChartNavigation.chrome(event) ||
+          this.point(event.clientX, event.clientY) === undefined))
     ) {
       return;
     }
-    this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    const mode = event.shiftKey && this.selectionEnabled ? 'select' : this.mode;
+    this.drag = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      axis,
+      box: axis === undefined && mode !== 'pan' ? mode : undefined,
+    };
+    this.element.focus({ preventScroll: true });
     this.element.setPointerCapture(event.pointerId);
   };
 
@@ -84,20 +143,79 @@ export class ChartNavigation {
     const [width, height] = this.size();
     const viewport = renderer.viewport(width, height);
     if (viewport.width <= 0 || viewport.height <= 0) return;
-    renderer.navigate(
-      0,
-      0,
-      1,
-      (this.drag.x - event.clientX) / viewport.width,
-      (event.clientY - this.drag.y) / viewport.height
-    );
+    if (this.drag.box !== undefined) {
+      const box = this.dragBox(event.clientX, event.clientY);
+      this.box(box, false, this.drag.box);
+      return;
+    }
+    if (this.drag.axis !== undefined) {
+      const axis = renderer.axes.get(this.drag.axis);
+      if (axis === undefined) return;
+      const horizontal = axis.dimension === 'x';
+      const delta = horizontal
+        ? event.clientX - this.drag.x
+        : this.drag.y - event.clientY;
+      const rect = this.element.getBoundingClientRect();
+      const position = horizontal
+        ? (this.drag.startX - rect.left - viewport.x) / viewport.width
+        : 1 - (this.drag.startY - rect.top - viewport.y) / viewport.height;
+      let anchor = 0.5;
+      if (position < 0.2) anchor = 1;
+      else if (position > 0.8) anchor = 0;
+      axis.manual = navigateScale(
+        axis.manual ?? axis.automatic,
+        anchor,
+        Math.exp(delta * 0.01)
+      );
+    } else {
+      renderer.navigate(
+        0,
+        0,
+        1,
+        (this.drag.x - event.clientX) / viewport.width,
+        (event.clientY - this.drag.y) / viewport.height
+      );
+    }
     this.drag = { ...this.drag, x: event.clientX, y: event.clientY };
     this.input();
     this.invalidate();
+    this.changed();
   };
+
+  /** Clamp captured drags to the plot without losing the original anchor. */
+  private dragBox(x: number, y: number): PlotBox | undefined {
+    if (this.drag === undefined) return undefined;
+    const rect = this.element.getBoundingClientRect();
+    const [width, height] = this.size();
+    const viewport = this.renderer()?.viewport(width, height);
+    if (viewport === undefined) return undefined;
+    const clamp = (value: number): number => Math.max(0, Math.min(1, value));
+    return {
+      x0: clamp((this.drag.startX - rect.left - viewport.x) / viewport.width),
+      y0: clamp(
+        1 - (this.drag.startY - rect.top - viewport.y) / viewport.height
+      ),
+      x1: clamp((x - rect.left - viewport.x) / viewport.width),
+      y1: clamp(1 - (y - rect.top - viewport.y) / viewport.height),
+    };
+  }
 
   private up = (event: PointerEvent): void => {
     if (this.drag?.id !== event.pointerId) return;
+    const { box } = this.drag;
+    if (box !== undefined) {
+      const complete =
+        event.type === 'pointerup' &&
+        Math.hypot(
+          event.clientX - this.drag.startX,
+          event.clientY - this.drag.startY
+        ) >= 4;
+      this.box(
+        complete ? this.dragBox(event.clientX, event.clientY) : undefined,
+        complete,
+        box
+      );
+    }
     this.drag = undefined;
     if (this.element.hasPointerCapture(event.pointerId)) {
       this.element.releasePointerCapture(event.pointerId);
@@ -111,8 +229,11 @@ export class ChartNavigation {
     ) {
       return;
     }
+    const point = this.point(event.clientX, event.clientY);
+    if (point !== undefined) this.doubleClick(point);
     this.renderer()?.reset();
     this.invalidate();
+    this.changed();
   };
 
   close(): void {
@@ -124,12 +245,6 @@ export class ChartNavigation {
     this.element.removeEventListener('pointercancel', this.up);
     this.element.removeEventListener('lostpointercapture', this.up);
     this.element.removeEventListener('dblclick', this.reset);
-    if (
-      this.drag !== undefined &&
-      this.element.hasPointerCapture(this.drag.id)
-    ) {
-      this.element.releasePointerCapture(this.drag.id);
-    }
-    this.drag = undefined;
+    this.cancel();
   }
 }

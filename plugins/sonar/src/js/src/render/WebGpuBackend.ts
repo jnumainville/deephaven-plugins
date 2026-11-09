@@ -240,13 +240,20 @@ export class WebGpuBackend implements Backend {
           )
         );
       let resource = this.styles.get(layer.layer);
-      if (style !== undefined && (style.hasRows || customSymbols)) {
+      if (
+        style !== undefined &&
+        (style.hasRows ||
+          customSymbols ||
+          layer.selected !== undefined ||
+          resource !== undefined)
+      ) {
         resource ??= new GpuStyles(this.device);
         this.styles.set(layer.layer, resource);
         styleBuffer = resource.sync(
           style,
           theme,
-          peers.map(group => group.description)
+          peers.map(group => group.description),
+          layer.selected
         );
       }
       for (const [groupIndex, group] of peers.entries()) {

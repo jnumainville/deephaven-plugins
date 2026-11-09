@@ -45,6 +45,8 @@ export class SonarRenderer {
 
   highlighted?: string;
 
+  selected?: ReadonlySet<number>;
+
   chromeMeasurements?: ChromeMeasurements;
 
   readonly assignments: GroupStyles;
@@ -350,6 +352,7 @@ export class SonarRenderer {
         highlighted: this.highlighted,
         dimOpacity: typeof dimOpacity === 'number' ? dimOpacity : 0.3,
         styleSlots: this.assignments.slots,
+        selected: this.selected,
         viewport: physical,
         x: this.scale(layer.x_axis),
         y: this.scale(layer.y_axis),

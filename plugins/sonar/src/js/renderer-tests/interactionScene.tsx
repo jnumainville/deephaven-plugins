@@ -8,15 +8,22 @@ import Legend from '../src/chart/Legend';
 import HoverOverlay from '../src/chart/HoverOverlay';
 import { EventRequests } from '../src/model/EventRequests';
 import styles from '../src/chart/SonarChart.css?inline';
+import Axes from '../src/chart/Axes';
+import ChartTools from '../src/chart/ChartTools';
+import type { ViewState } from '../src/chart/ViewState';
 
 /** Drive real controller hover/legend UI with production-shaped ticking keys and marks. */
-export function interactionScene(options: SceneOptions): {
+export function interactionScene(
+  options: SceneOptions,
+  savedView?: ViewState
+): {
   controller: ChartController;
   model: SceneModel & { events: EventRequests };
   state: {
     chrome?: ChartChrome;
     interaction?: InteractionChrome;
     errors: string[];
+    view?: ViewState;
   };
   messages: unknown[];
   accept: (value: boolean) => void;
@@ -26,6 +33,7 @@ export function interactionScene(options: SceneOptions): {
   const host = document.getElementById('chart');
   if (!(host instanceof HTMLDivElement)) throw new Error('Missing chart');
   host.className = 'sonar-chart';
+  host.tabIndex = 0;
   const stylesheet = document.createElement('style');
   stylesheet.textContent = styles;
   document.head.append(stylesheet);
@@ -66,6 +74,7 @@ export function interactionScene(options: SceneOptions): {
     chrome?: ChartChrome;
     interaction?: InteractionChrome;
     errors: string[];
+    view?: ViewState;
   } = { errors: [] };
   const render = (): void => {
     const { chrome } = state;
@@ -73,6 +82,31 @@ export function interactionScene(options: SceneOptions): {
     if (chrome === undefined || interaction === undefined) return;
     root.render(
       <>
+        {model.spec.options.toolbar === true && (
+          <>
+            <Axes
+              axes={chrome.axes}
+              viewport={chrome.viewport}
+              width={chrome.width}
+              height={chrome.height}
+              theme={chrome.theme}
+            />
+            <ChartTools
+              container={{ current: host }}
+              controller={{ current: controller }}
+              toolbar
+              contextMenu={
+                model.spec.options.context_menu === true ||
+                (model.spec.options.context_menu !== false &&
+                  (model.spec.options.interactive ?? 'full') === 'full')
+              }
+              full={(model.spec.options.interactive ?? 'full') === 'full'}
+              navigation={model.spec.options.interactive !== 'static'}
+              initialMode={savedView?.mode}
+              error={reason => state.errors.push(reason.message)}
+            />
+          </>
+        )}
         {model.spec.options.legend !== false && (
           <Legend
             items={interaction.items}
@@ -98,6 +132,7 @@ export function interactionScene(options: SceneOptions): {
           state={interaction}
           crosshair
           tooltip
+          unified={model.spec.options.hover === 'x_unified'}
           className="custom-tooltip"
           template={
             typeof model.spec.options.hover_template === 'string'
@@ -130,6 +165,10 @@ export function interactionScene(options: SceneOptions): {
     interaction => {
       state.interaction = interaction;
       render();
+    },
+    savedView,
+    view => {
+      state.view = view;
     }
   );
   return {

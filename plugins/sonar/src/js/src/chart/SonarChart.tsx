@@ -1,3 +1,4 @@
+/* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The chart must receive keyboard focus for Escape and navigation controls. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { getSettings, type RootState } from '@deephaven/redux';
@@ -13,14 +14,20 @@ import Colorbars from './Colorbars';
 import Legend from './Legend';
 import HoverOverlay from './HoverOverlay';
 import type { InteractionChrome } from './ChartInteractions';
+import ChartTools from './ChartTools';
+import type { ViewState } from './ViewState';
 
 /** Browser boundary: owns the canvas/chrome, while the parent retains model ownership. */
 export default function SonarChart({
   model,
   onError,
+  savedView,
+  saveView,
 }: {
   model: SonarModel;
   onError: (error: Error) => void;
+  savedView?: ViewState;
+  saveView?: (view: ViewState) => void;
 }): JSX.Element {
   const api = useApi();
   const settings = useSelector(getSettings<RootState>);
@@ -29,6 +36,7 @@ export default function SonarChart({
   const controller = useRef<ChartController>();
   const [chrome, setChrome] = useState<ChartChrome>();
   const [error, setError] = useState<Error>();
+  const [toolError, setToolError] = useState<Error>();
   const [interaction, setInteraction] = useState<InteractionChrome>();
   const format = useMemo(
     () =>
@@ -52,6 +60,10 @@ export default function SonarChart({
   formatter.current = format;
   const failure = useRef(onError);
   failure.current = onError;
+  const initialView = useRef(savedView);
+  const save = useRef(saveView);
+  save.current = saveView;
+  const interactive = model.spec?.options.interactive ?? 'full';
   const classes = model.spec?.options.class_names;
   /** Read named chrome classes without coercing malformed JSON into CSS names. */
   const chromeClass = (name: string): string | undefined => {
@@ -81,7 +93,9 @@ export default function SonarChart({
         failure.current(reason);
       },
       setError,
-      setInteraction
+      setInteraction,
+      initialView.current,
+      view => save.current?.(view)
     );
     controller.current = current;
     return () => {
@@ -102,6 +116,8 @@ export default function SonarChart({
       }`}
       data-testid="sonar-chart"
       aria-label="Sonar chart"
+      role="region"
+      tabIndex={0}
       style={
         chrome === undefined
           ? undefined
@@ -114,6 +130,34 @@ export default function SonarChart({
       }
     >
       <style>{styles}</style>
+      {chrome !== undefined && error === undefined && (
+        <ChartTools
+          container={container}
+          controller={controller}
+          full={interactive === 'full'}
+          toolbar={
+            model.spec?.options.toolbar === true ||
+            (model.spec?.options.toolbar !== false && interactive !== 'static')
+          }
+          contextMenu={
+            model.spec?.options.context_menu === true ||
+            (model.spec?.options.context_menu !== false &&
+              interactive === 'full')
+          }
+          className={chromeClass('toolbar')}
+          initialMode={initialView.current?.mode}
+          navigation={interactive !== 'static'}
+          error={setToolError}
+        />
+      )}
+      {toolError !== undefined && (
+        <div className="sonar-tool-error" data-sonar-chrome role="alert">
+          {toolError.message}
+          <button type="button" onClick={() => setToolError(undefined)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       <BenchmarkHud
         container={container}
         monitor={model.performance}
@@ -157,6 +201,7 @@ export default function SonarChart({
               chrome={chrome}
               crosshair={model.spec?.options.crosshair === true}
               tooltip={model.spec?.options.tooltip !== false}
+              unified={model.spec?.options.hover === 'x_unified'}
               template={
                 typeof model.spec?.options.hover_template === 'string'
                   ? model.spec.options.hover_template

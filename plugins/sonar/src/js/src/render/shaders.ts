@@ -173,6 +173,9 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
   output.slot = pair.x + 1u;
   output.color = rowColor(pair.x);
   output.color.a *= rowOpacity(pair.x);
+  if frame.unused2 != 0u && (u32(rowStyles[pair.x].values.w) & 4u) != 0u {
+    output.color.a *= 0.3;
+  }
   let radius = rowRadius(pair.x);
   if frame.kind == 1u && radius <= 0.0 { valid = false; }
   var solid = false;

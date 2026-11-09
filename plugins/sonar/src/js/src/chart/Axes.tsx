@@ -96,7 +96,23 @@ export default function Axes({
         let anchor: 'middle' | 'end' | 'start' = 'middle';
         if (!horizontal) anchor = axis.side === 'left' ? 'end' : 'start';
         return (
-          <g key={axis.id} data-testid={`axis-${axis.id}`}>
+          <g
+            key={axis.id}
+            data-testid={`axis-${axis.id}`}
+            data-sonar-axis={axis.id}
+            data-sonar-chrome
+          >
+            <rect
+              x={horizontal ? viewport.x : edge - 24}
+              y={horizontal ? edge - 18 : viewport.y}
+              width={horizontal ? viewport.width : 48}
+              height={horizontal ? 36 : viewport.height}
+              fill="transparent"
+              style={{
+                pointerEvents: 'all',
+                cursor: horizontal ? 'ew-resize' : 'ns-resize',
+              }}
+            />
             <line
               x1={horizontal ? viewport.x : edge}
               x2={horizontal ? viewport.x + viewport.width : edge}

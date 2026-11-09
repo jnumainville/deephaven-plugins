@@ -197,6 +197,18 @@ export class SceneModel {
     this.notify();
   }
 
+  /** Append marks into unused capacity without removing any selected identities. */
+  append(count: number): void {
+    this.arena.apply({
+      type: 'delta',
+      added: batch(this.spec, this.options, this.nextRow, count),
+      modified: batch(this.spec, this.options, 0, 0),
+      removed: new Float64Array(),
+    });
+    this.nextRow += count;
+    this.notify();
+  }
+
   /** Append grouped rows while removing the oldest window, preserving surviving slots. */
   roll(count: number): void {
     this.arena.apply({
