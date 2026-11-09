@@ -511,7 +511,9 @@ Code shape (Python):
 
 ## Stack
 
-Each PR targets the one above it. Target ~800 added lines, tests and docs included.
+Each PR targets the preceding non-deferred PR. PR 15 retains its numbered position
+but is deferred; the user will undertake it if and when needed. Later PRs skip it
+unless explicitly resumed. Target ~800 added lines, tests and docs included.
 PR 1 exceeded that estimate: ~2,200 handwritten Python lines including tests and
 generation tooling, plus generated constructors/contracts/goldens and docs. Its
 complete foundation scope is retained as requested; later estimates remain targets,
@@ -539,7 +541,7 @@ it contains no renderer.
 | 12  | M    | Calendar                            | Core business coordinates, finite kind-2 session dictionary, exact raw timestamps, open-session shading, wall-clock interactions and business-time following                                                                          | ~1,530 added incl tests/docs |
 | 13  | M    | LOD pyramid                         | M4 levels, level selection, filtered level 0, `zoom_lod` scenario                                                                                                                                                                    | 650    |
 | 14  | M    | Linked figures                      | `LinkBus`, `link=`, synced range/crosshair/hover group                                                                                                                                                                               | 400    |
-| 15  | M    | `deephaven.ui` + e2e + gallery      | Element check, `tests/sonar.spec.ts`, example gallery, docs index                                                                                                                                                                    | 500    |
+| 15  | M    | `deephaven.ui` + e2e + gallery **(deferred)** | Element check, `tests/sonar.spec.ts`, example gallery, docs index; user-owned, only if and when needed                                                                                                                                 | 500    |
 | 16  | M    | Agent surface                       | `describe()`, `validate()` lints + panel ⚠ badge, `estimate()`, `sample()`, `sn.schema()`, `AGENTS.md` + skill, determinism + `seed`, `data-testid`, `window.__sonar` debug handle                                                  | 800    |
 | 17  | M    | Headless render                     | `sn.render(f, path, width, height, pick=None)` via Playwright + headless Chromium (SwiftShader WebGPU), `to_png` fallback, Docker image, CI smoke                                                                                    | 600    |
 | 18  | A    | Statistical marks                   | errorbar, band, tick; quantile/density/ecdf transforms; `box`, `violin`, `strip`, `ecdf`                                                                                                                                             | 800    |
@@ -655,8 +657,8 @@ it contains no renderer.
 - (PR 12 validation) Four calendar engine tests and 14 foundation tests pass, along with 45 focused JS tests, 20 real-WebGPU calendar/streaming/layout browser cases, source/fixture types, strict mypy, Ruff, generator and ESLint checks. The exact README registration example executes successfully. One pre-existing contract test still constructs a text mark without its required x/y coordinates; unrelated source/test files are unchanged. Built/reinstalled; installed M1 Max/Metal `calendar_tick` smoke uses 10k rolling rows/20 groups at 1k source rows/s for three seconds: ~349 ms first completed paint, ~46.0 completed fps across follow and wheel-pause phases, ~12.6 ms p95 input-to-completion, three resumes, zero errors/long tasks. This is bounded integration evidence, not large-data performance certification.
 - [ ] (PR 13) 50M-row line opens at the coarsest level and refines to level 0 under budget; a bar layer downsamples by `sum`; levels extend as the table grows; `zoom_lod` holds 60 fps through every level.
 - [ ] (PR 14) Two figures with `link="a"` zoom and crosshair together; a third without `link` is unaffected; a calendar figure and a non-calendar figure linked on `x` agree on wall-clock range.
-- [ ] (PR 15) Figure renders inside `ui.panel` and standalone; e2e covers render, tick, click, legend, CSS override.
-- [ ] (PR 15) e2e asserts one widget stream and two table subscriptions per figure across the whole gallery.
+- [ ] (PR 15, deferred) Figure renders inside `ui.panel` and standalone; e2e covers render, tick, click, legend, CSS override.
+- [ ] (PR 15, deferred) e2e asserts one widget stream and two table subscriptions per figure across the whole gallery.
 - [ ] (PR 16) `describe()` on the price/volume example lists 2 panes, 4 axes, 5 layers, group names and row counts; every warning code has a fixture that triggers it and one that does not; `sn.schema()` matches the generated functions.
 - [ ] (PR 16) Rendering the gallery twice yields byte-identical PNGs; `data-testid` selectors drive legend toggle and axis zoom in e2e.
 - [ ] (PR 17) `sn.render(f, "out.png")` works in CI with no browser session; `sn.render(f, pick=(400, 300))` returns the group under that pixel; `to_png()` falls back to it.
