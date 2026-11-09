@@ -41,7 +41,7 @@ export function rendererAxes(
     for (const dimension of ['x', 'y'] as const) {
       const channel = positionChannels(layer)[dimension];
       if (channel === undefined) {
-        if (layer.mark === 'rule') continue;
+        if (layer.mark === 'rule' || layer.mark === 'band') continue;
         throw new Error(`MISSING_CHANNEL: ${dimension}`);
       }
       const id = dimension === 'x' ? layer.x_axis : layer.y_axis;

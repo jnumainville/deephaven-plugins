@@ -25,6 +25,7 @@ EVENTS = (
     "on_select",
     "on_deselect",
     "on_relayout",
+    "on_annotation_click",
 )
 STATS = ("last", "min", "max", "avg", "sum", "count")
 

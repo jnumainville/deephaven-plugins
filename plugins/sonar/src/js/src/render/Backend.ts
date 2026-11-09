@@ -18,6 +18,15 @@ export interface SonarTheme {
   readonly negative?: Color;
   readonly resolveColor?: (value: string) => Color;
   readonly resolveSymbol?: (path: string) => Float32Array;
+  readonly resolveText?: (text: string, font: string) => TextMask;
+}
+
+/** Browser-shaped label coverage; workers can provide the same rasterization seam. */
+export interface TextMask {
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+  readonly pixels: Uint8Array;
 }
 
 /** A source-ordered group of lines or points using stable arena slot addresses. */

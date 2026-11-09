@@ -36,6 +36,7 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     **options: Option,
 ) -> Figure:
     """Create any mark kind with arbitrary column channels.
@@ -67,6 +68,7 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
             "on_select": on_select,
             "on_deselect": on_deselect,
             "on_relayout": on_relayout,
+            "on_annotation_click": on_annotation_click,
         }
     )
     properties: dict[str, Option] = {}

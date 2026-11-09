@@ -13,6 +13,8 @@ export const RENDERED_MARKS = new Set([
   'ohlc',
   'candlestick',
   'rule',
+  'band',
+  'text',
 ]);
 
 /** Reject incomplete mark contracts rather than aliasing a missing endpoint. */
@@ -22,6 +24,8 @@ export function validateMarkChannels(layer: Layer): void {
     scatter: ['x', 'y'],
     area: ['x', 'y', 'y2'],
     rect: ['x', 'y', 'x2', 'y2'],
+    band: ['y', 'y2'],
+    text: ['x', 'y', 'text'],
     histogram: ['x', 'y', 'x2', 'y2'],
     heatmap: ['x', 'y', 'color'],
     ohlc: ['x', 'open', 'high', 'low', 'close'],
@@ -32,6 +36,18 @@ export function validateMarkChannels(layer: Layer): void {
     if (layer.channels[name] === undefined) {
       throw new Error(`MISSING_CHANNEL: ${layer.mark} requires ${name}`);
     }
+  }
+  if (
+    layer.mark === 'text' &&
+    (layer.channels.text?.type !== 'cat' ||
+      layer.channels.text?.dtype !== 'java.lang.String' ||
+      typeof (layer.options.font_size ?? 12) !== 'number' ||
+      !Number.isFinite(layer.options.font_size ?? 12) ||
+      Number(layer.options.font_size ?? 12) <= 0)
+  ) {
+    throw new Error(
+      'INVALID_ANNOTATION: text requires strings and positive font_size'
+    );
   }
   if (
     layer.mark === 'rule' &&

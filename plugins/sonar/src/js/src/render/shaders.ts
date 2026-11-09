@@ -25,6 +25,7 @@ struct Frame {
   colorDomain: vec2<f32>, pixelRatio: f32, symbolOffset: u32,
   sizeScale: vec4<f32>, opacityScale: vec4<f32>,
   opacity: f32, dashOn: f32, dashOff: f32, styleOverrides: u32,
+  textOffset: u32, textReserved0: u32, textReserved1: u32, textReserved2: u32,
 }
 struct RowStyle { color: vec4<f32>, values: vec4<f32> }
 @group(0) @binding(0) var<storage, read> xs: array<vec2<u32>>;
@@ -177,8 +178,27 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
     output.color.a *= 0.3;
   }
   let radius = rowRadius(pair.x);
-  if frame.kind == 1u && radius <= 0.0 { valid = false; }
   var solid = false;
+  if frame.kind == 7u {
+    valid = validValue(ys[pair.x], frame.yType, frame.y) &&
+      validValue(yEnds[pair.x], frame.y2Type, frame.y);
+    start = vec2<f32>(0, start.y);
+    end = vec2<f32>(frame.viewport.x, yPosition(yEnds[pair.x], frame.y2Type));
+    solid = true;
+  }
+  if frame.kind == 8u {
+    let label = rowStyles[frame.textOffset + pair.x];
+    valid = valid && label.color.x > 0.0 && label.color.y > 0.0;
+    output.local = (corner + vec2<f32>(1)) * 0.5;
+    let extent = label.color.xy * frame.pixelRatio;
+    let pixel = start + corner * extent * 0.5;
+    output.position = vec4<f32>(pixel / frame.viewport * vec2<f32>(2, -2) +
+      vec2<f32>(-1, 1), 0, 1);
+    output.valid = select(0u, 1u, valid);
+    output.solid = 0u;
+    return output;
+  }
+  if frame.kind == 1u && radius <= 0.0 { valid = false; }
   if frame.kind == 0u || frame.kind == 3u {
     let a = start;
     let b = end;
@@ -264,9 +284,11 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
       end = vec2<f32>(coordinate(xEnds[pair.x], frame.x2Type, frame.x) * frame.viewport.x,
         yPosition(yEnds[pair.x], frame.y2Type));
     } else if frame.horizontal != 0u {
+      valid = validValue(ys[pair.x], frame.yType, frame.y);
       start = vec2<f32>(0, position(pair.x).y);
       end = vec2<f32>(frame.viewport.x, start.y);
     } else {
+      valid = validValue(xs[pair.x], frame.xType, frame.x);
       start = vec2<f32>(start.x, 0);
       end = vec2<f32>(start.x, frame.viewport.y);
     }
@@ -305,6 +327,22 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
 
 fn shade(input: Vertex) -> vec4<f32> {
   if input.valid == 0u { discard; }
+  if frame.kind == 8u {
+    let label = rowStyles[frame.textOffset + input.slot - 1u];
+    let offset = u32(label.color.z) + u32(label.color.w) * 65536u;
+    let width = u32(label.values.x);
+    let height = u32(label.values.y);
+    let uv = clamp(input.local, vec2<f32>(0), vec2<f32>(0.99999));
+    let pixel = u32(uv.y * f32(height)) * width + u32(uv.x * f32(width));
+    let entry = rowStyles[frame.textOffset + offset + pixel / 24u];
+    let component = (pixel % 24u) / 3u;
+    var word = u32(entry.color[component % 4u]);
+    if component >= 4u { word = u32(entry.values[component - 4u]); }
+    let coverage = f32((word >> ((pixel % 3u) * 8u)) & 255u) / 255.0;
+    let alpha = input.color.a * coverage;
+    if alpha <= 0.01 { discard; }
+    return vec4<f32>(input.color.rgb * alpha, alpha);
+  }
   if input.solid != 0u {
     return vec4<f32>(input.color.rgb * input.color.a, input.color.a);
   }

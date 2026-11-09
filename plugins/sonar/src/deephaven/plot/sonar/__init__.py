@@ -11,6 +11,7 @@ from ._charts import (
     scatter,
 )
 from .api import mark
+from .annotations import annotations, band, hline, marker, rect, text, vline
 from .composition import beside, layer, stack
 from .errors import SonarError
 from .figure import Figure, from_spec
@@ -21,6 +22,8 @@ __all__ = [
     "Figure",
     "SonarError",
     "area",
+    "annotations",
+    "band",
     "axis",
     "bar",
     "beside",
@@ -28,11 +31,16 @@ __all__ = [
     "from_spec",
     "heatmap",
     "histogram",
+    "hline",
     "layer",
     "line",
     "mark",
+    "marker",
     "ohlc",
     "scatter",
+    "rect",
     "schema",
     "stack",
+    "text",
+    "vline",
 ]

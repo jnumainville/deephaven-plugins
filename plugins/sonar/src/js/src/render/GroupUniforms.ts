@@ -85,5 +85,6 @@ export function groupUniforms(
     48
   );
   integers[51] = frame.selected === undefined ? 0 : 1;
+  integers[76] = resource?.textOffset ?? 0;
   return integers[37];
 }

@@ -49,6 +49,8 @@ export class StyleEncoding {
 
   revision = 0;
 
+  textRevision = 0;
+
   private categoryRevision = -1;
 
   /** Skip all row-style GPU storage for group-only or literal styling. */
@@ -128,6 +130,17 @@ export class StyleEncoding {
       }
     }
     const ranges: SlotRange[] = [...changes.active];
+    const text =
+      this.layer.mark === 'text' ? this.layer.channels.text : undefined;
+    if (
+      text !== undefined &&
+      (changes.resized ||
+        changes.active.length > 0 ||
+        changes.columns.has(text.slot) ||
+        this.categoryRevision !== this.keys.categoryRevision)
+    ) {
+      this.textRevision += 1;
+    }
     for (const name of STYLE_NAMES) {
       const channel = this.layer.channels[name];
       if (channel === undefined) continue;

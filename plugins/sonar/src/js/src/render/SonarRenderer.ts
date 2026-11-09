@@ -117,6 +117,7 @@ export class SonarRenderer {
     for (const layer of spec.layers) {
       if (
         layer.mark === 'heatmap' ||
+        layer.mark === 'text' ||
         layer.options.style_keys === true ||
         layer.options.by_style !== undefined ||
         STYLE_NAMES.some(

@@ -1,5 +1,6 @@
 import type { Color, SonarTheme } from '../render/Backend';
 import { symbolMask } from './symbolMask';
+import { textMask } from './textMask';
 
 const DEFAULT_PALETTE = [
   '#636efa',
@@ -84,6 +85,7 @@ export function resolveTheme(element: HTMLElement): SonarTheme {
   return {
     resolveColor: color,
     resolveSymbol: symbolMask,
+    resolveText: textMask,
     background: color(
       property('--sn-background', '--dh-color-chart-plot-bg', '#ffffff')
     ),

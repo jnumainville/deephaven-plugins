@@ -107,6 +107,8 @@ export function markKind(mark: string | undefined, point: boolean): number {
       candlestick: 4,
       ohlc: 5,
       rule: 6,
+      band: 7,
+      text: 8,
     }[mark ?? ''] ?? (point ? 1 : 0)
   );
 }

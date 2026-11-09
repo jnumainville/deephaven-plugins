@@ -1,6 +1,7 @@
 import type { DrawGroup, SonarTheme } from './Backend';
 import type { StyleEncoding } from './StyleEncoding';
 import { styleColor } from './StyleScales';
+import { GpuText } from './GpuText';
 
 /** Optional packed row styles and unlimited ramp stops share one storage binding. */
 export class GpuStyles {
@@ -21,6 +22,10 @@ export class GpuStyles {
   private selected?: ReadonlySet<number>;
 
   private readonly symbols = new Map<string, number>();
+
+  private readonly text = new GpuText();
+
+  textOffset = 0;
 
   /** Locate a cached SVG mask inside the shared packed storage buffer. */
   symbolOffset(path: string): number {
@@ -66,7 +71,16 @@ export class GpuStyles {
           )
       ),
     ];
-    const signature = JSON.stringify([stops, paths]);
+    this.text.sync(
+      style,
+      theme,
+      groups,
+      Math.min(
+        this.device.limits.maxStorageBufferBindingSize,
+        this.device.limits.maxBufferSize
+      )
+    );
+    const signature = JSON.stringify([stops, paths, this.text.revision]);
     let fresh = false;
     if (
       this.buffer === undefined ||
@@ -76,9 +90,10 @@ export class GpuStyles {
       this.dispose();
       this.capacity = capacity;
       this.stops = signature;
+      this.textOffset = capacity + stops.length + paths.length * 512;
       this.size = Math.max(
         32,
-        (capacity + stops.length + paths.length * 512) * 32
+        this.textOffset * 32 + this.text.data.byteLength
       );
       if (
         this.size > this.device.limits.maxStorageBufferBindingSize ||
@@ -96,6 +111,13 @@ export class GpuStyles {
       paths.forEach((path, i) =>
         this.symbols.set(path, capacity + stops.length + i * 512)
       );
+      if (this.text.data.length > 0) {
+        this.device.queue.writeBuffer(
+          this.buffer,
+          this.textOffset * 32,
+          this.text.data
+        );
+      }
     }
     const themeSignature = JSON.stringify(theme);
     const themeChanged =

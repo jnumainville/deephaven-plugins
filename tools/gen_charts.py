@@ -80,6 +80,7 @@ def constructors() -> str:
                     "on_select",
                     "on_deselect",
                     "on_relayout",
+                    "on_annotation_click",
                 )
             ],
             *[
@@ -114,6 +115,7 @@ def constructors() -> str:
             "        on_select: Box-selection summary callback.",
             "        on_deselect: Callback when the selection is cleared.",
             "        on_relayout: Settled zoom/pan range callback.",
+            "        on_annotation_click: Annotation-row click callback.",
             *[
                 f"        {channel}{suffix}: {descriptor.description if not suffix else 'Optional ' + suffix[1:] + ' configuration for ' + channel + '.'}"
                 for channel, descriptor in styles.STYLE_CHANNELS.items()
@@ -140,6 +142,7 @@ def constructors() -> str:
             "                on_legend_double_click=on_legend_double_click,",
             "                on_double_click=on_double_click, on_select=on_select,",
             "                on_deselect=on_deselect, on_relayout=on_relayout,",
+            "                on_annotation_click=on_annotation_click,",
             "                channels={"
             + ", ".join(f'"{c}": {c}' for c in chart.channels)
             + "},",

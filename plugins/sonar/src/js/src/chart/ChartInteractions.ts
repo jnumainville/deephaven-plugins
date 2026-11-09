@@ -78,7 +78,9 @@ export class ChartInteractions {
       model.spec?.layers.some(
         layer =>
           Array.isArray(layer.options.events) &&
-          layer.options.events.includes('on_click')
+          layer.options.events.some(
+            name => name === 'on_click' || name === 'on_annotation_click'
+          )
       ) === true;
     if (
       hovering ||
@@ -379,6 +381,7 @@ export class ChartInteractions {
         return;
       }
       await this.event('on_click', hits[0].layer, hits[0]);
+      await this.event('on_annotation_click', hits[0].layer, hits[0]);
     } catch (reason) {
       if (!this.closed) {
         this.error(

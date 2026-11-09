@@ -78,12 +78,14 @@ def validate_mark(
         "histogram": ("x",),
         "heatmap": ("x", "y"),
         "rect": ("x", "y", "x2", "y2"),
+        "band": ("y", "y2"),
+        "text": ("x", "y", "text"),
         "ohlc": ("x", "open", "high", "low", "close"),
         "candlestick": ("x", "open", "high", "low", "close"),
     }.get(kind, ())
-    for name in required:
-        if name not in channels:
-            raise SonarError("MISSING_CHANNEL", f"{kind} requires {name}")
+    missing = set(required).difference(channels)
+    if missing:
+        raise SonarError("MISSING_CHANNEL", f"{kind} requires {sorted(missing)[0]}")
     if kind == "rule" and not any(name in channels for name in ("x", "y")):
         raise SonarError("MISSING_CHANNEL", "rule requires x or y")
     if kind in ("line", "area") and options.get("line_shape", "linear") not in (
@@ -109,6 +111,24 @@ def validate_mark(
         validate_histogram(source, channels["x"], options)
     if kind == "heatmap":
         validate_heatmap(channels, options)
+    if kind == "text":
+        validate_text(channels, options)
+
+
+def validate_text(channels: Mapping[str, Channel], options: Mapping[str, Json]) -> None:
+    """Validate rasterized label inputs before their spec reaches a browser."""
+    size = options.get("font_size", 12)
+    if (
+        isinstance(size, bool)
+        or not isinstance(size, (int, float))
+        or not math.isfinite(size)
+        or size <= 0
+    ):
+        raise SonarError("INVALID_OPTION", "font_size must be positive and finite")
+    if channels["text"].dtype != "java.lang.String":
+        raise SonarError(
+            "INVALID_ANNOTATION", "Text annotations require a string channel"
+        )
 
 
 def validate_heatmap(

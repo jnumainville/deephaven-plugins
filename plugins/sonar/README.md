@@ -3,7 +3,7 @@
 Deephaven-native WebGPU plotting. Python constructs versioned figure specifications
 and two ticking transport tables; the JavaScript plugin renders recursive multi-pane
 Cartesian **line, scatter, bar, area, rect/heatmap, histogram, OHLC/candlestick
-and rule** charts from their deltas. Requires Python 3.10
+and rule** charts plus reference lines, bands and text annotations from their deltas. Requires Python 3.10
 or newer and a WebGPU-capable browser. Further marks, generated
 LOD, and richer interaction remain later PRs in the [Sonar plan](../../plans/sonar.md).
 
@@ -153,6 +153,75 @@ cells = sn.heatmap(data, "Category", "Sym", color="Y", agg="avg")
   their source identity. There are still exactly two exported transport tables.
   Optional preprocessing is built only for marks requesting it; line/scatter
   allocate no binning/stacking tables or extra coordinate buffers.
+
+### Annotations
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+data = time_table("PT0.1s").update(["X=(double)ii", "Y=100 + sin(X / 10)"]).tail(500)
+annotated = (
+    sn.line(data, "X", "Y")
+    + sn.band(99.5, 100.5, color="royalblue", opacity=0.1)
+    + sn.hline(100, color="tomato", line_dash="dash")
+    + sn.vline(20, color="gray")
+    + sn.rect(10, 15, 100, 100.5, color="gold", opacity=0.3)
+    + sn.text(20, 100.7, "Reference", color="tomato", font_size=14)
+    + sn.marker(20, 100, "diamond", color="tomato", size=5)
+)
+
+
+def annotation_clicked(event):
+    print(event["row"], event["values"])
+
+
+notes = data.update(
+    [
+        "Kind=X % 10 == 0 ? `text` : `marker`",
+        "Label=`Sample ` + (long)X",
+    ]
+)
+live_annotations = sn.annotations(
+    notes,
+    kind="Kind",
+    x="X",
+    y="Y",
+    text="Label",
+    hover_data=["Timestamp"],
+    on_annotation_click=annotation_clicked,
+)
+with_live_annotations = sn.line(data, "X", "Y") + live_annotations
+```
+
+- Literal constructors return ordinary figures. `+` overlays them or broadcasts
+  them over a layout tree. Coordinates are data values; reference lines and
+  horizontal bands span the current pane, including after zoom/pan.
+  Annotations participate in autorange and are drawn in composition order.
+- `sn.annotations(table, kind="marker", ...)` uses one kind; `kind="Kind"`
+  maps a string column containing `hline`, `vline`, `rect`, `band`, `text`,
+  `marker`, or the generic `rule`. Mixed-kind sources map the union of required
+  channels; irrelevant cells may be null. A row's kind may change on ticks.
+  Unknown kinds, null kinds and missing required mappings raise engine errors,
+  including on later ticks. For kind columns, future compatible kinds are
+  wired even when initially empty.
+- `by`, `row_id`, `hover_data`, named `x_axis`/`y_axis`, and standard styling
+  use the existing mark pipeline. Annotation legend entries are hidden by
+  default; `show_legend=True` opts in. `on_annotation_click` delivers the same
+  exact row identity and decoded values as a mark click, even with hover off.
+  As elsewhere, `interactive="static"` disables click input.
+- Text is centered, supports newlines, inherits `--sn-font`, and optionally
+  overrides its pixel size with `font_size`. Browser-shaped coverage is cached
+  per distinct live string/font and drawn as GPU quads. It shares the visible
+  shader with picking and PNG export; no per-label DOM or extra storage binding.
+  Coordinate-only ticks and navigation do not repack text. Membership, text or
+  font changes rebuild the layer's bounded packed label storage, reusing
+  unchanged rasterizations. Actual GPU storage limits raise `VRAM_BUDGET`;
+  there is no public label-count cap. Rich placement/rotation and arrows remain
+  later work.
+- Literal and table-driven annotations merge into the same `marks`/`keys` tables:
+  no annotation, kind, trace, or pane adds a client subscription. There are no
+  Python row listeners or drawing-tool/state-table features in this PR.
 
 ### Styling
 
@@ -409,7 +478,7 @@ interactive = sn.line(
   displays each group's last row beside the y axis and requests `last`.
   This does not add `last` to the legend: only statistics explicitly listed in
   `legend_stats` appear there.
-- Optional `on_click`, `on_hover`, `on_unhover`, `on_legend_click` and
+- Optional `on_click`, `on_annotation_click`, `on_hover`, `on_unhover`, `on_legend_click` and
   `on_legend_double_click` callbacks execute in the creator's execution context.
   Hover changes are throttled to 16 ms; unhover receives `None`. Mark payloads
   include `pane`, `layer`, exact `row` identity, `group`, `values`, `x`, and `y`
@@ -707,6 +776,15 @@ and colorbar chrome; `group_style_tick` exercises a unified multi-style ticking
 Table map and automatic group symbols through the installed plugin.
 `layout_tick` builds four panes and five ticking line/scatter/area layers on one
 canvas, with weighted nested stacks, an overlay and shared x ranges.
+`annotation_tick` exercises a rolling mixed-kind annotation table (markers,
+labels, reference lines, rectangles and bands), plus the literal `sn.hline(100)`.
+For a bounded annotation smoke:
+
+```sh
+npm run benchmark --workspace=@deephaven/js-plugin-sonar -- \
+  --scenario annotation_tick --rows 10000 --groups 20 --rate 1000 --seconds 3 --headed
+```
+
 `hover_legend` combines ticking group statistics, last labels, extra hover data,
 unified hover and concurrent zoom/pointer movement. For example:
 

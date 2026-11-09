@@ -32,6 +32,7 @@ def parse_args() -> argparse.Namespace:
             "group_style_tick",
             "hover_legend",
             "layout_tick",
+            "annotation_tick",
         ],
         default="line_by",
     )
@@ -164,6 +165,30 @@ def _interactive_figure(source: Table, args: argparse.Namespace) -> Figure:
     """Build raw-mark interaction and recursive-layout benchmark workloads."""
     import deephaven.plot.sonar as sn
 
+    if args.scenario == "annotation_tick":
+        source = source.update(
+            [
+                "Kind=RowId % 1000 == 0 ? `band` : RowId % 1000 == 1 ? `hline` : "
+                "RowId % 1000 == 2 ? `vline` : RowId % 1000 == 3 ? `rect` : "
+                "RowId % 20 == 0 ? `text` : `marker`",
+                "X2=X+0.01",
+                "Y2=Y+0.15",
+                "Text=`Trace ` + Trace",
+            ]
+        )
+        return sn.annotations(
+            source,
+            kind="Kind",
+            x="X",
+            x2="X2",
+            y="Y",
+            y2="Y2",
+            text="Text",
+            by="Trace",
+            row_id="RowId",
+            size=2,
+            opacity=0.6,
+        ) + sn.hline(100, color="tomato")
     if args.scenario == "hover_legend":
         return sn.line(
             source,

@@ -152,10 +152,10 @@ export class WebGpuBackend implements Backend {
         geometry: new GroupGeometry(this.device, description.point),
         uniform: this.device.createBuffer({
           label: `Sonar transform ${description.id}`,
-          size: 304,
+          size: 320,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         }),
-        data: new ArrayBuffer(304),
+        data: new ArrayBuffer(320),
         binding: undefined,
       };
       if (group.geometry.update(description.slots)) group.binding = undefined;
@@ -243,6 +243,7 @@ export class WebGpuBackend implements Backend {
       if (
         style !== undefined &&
         (style.hasRows ||
+          style.layer.mark === 'text' ||
           customSymbols ||
           layer.selected !== undefined ||
           resource !== undefined)
@@ -382,7 +383,7 @@ export class WebGpuBackend implements Backend {
   get bytes(): number {
     let { bytes } = this.columns;
     for (const group of this.groups.values()) {
-      bytes += group.geometry.capacity * 8 + 304;
+      bytes += group.geometry.capacity * 8 + 320;
     }
     for (const style of this.styles.values()) bytes += style.bytes;
     return bytes + (this.timer?.bytes ?? 0) + (this.picker?.bytes ?? 0);

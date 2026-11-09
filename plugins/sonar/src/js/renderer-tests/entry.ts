@@ -33,6 +33,7 @@ export interface SceneOptions {
   profiling?: boolean;
   styled?: boolean;
   chart?: Record<string, Json>;
+  textLabels?: readonly string[];
 }
 
 /** Build production-shaped rows without depending on Jest or a running engine. */
@@ -88,6 +89,26 @@ function batch(
   ]);
   const channels = spec.layers.flatMap(layer => Object.values(layer.channels));
   if (channels.some(channel => channel.slot === 'F1')) columns.set('F1', x);
+  if (channels.some(channel => channel.slot === 'F2')) {
+    columns.set(
+      'F2',
+      Float64Array.from(y, value => value - 0.25)
+    );
+  }
+  if (channels.some(channel => channel.slot === 'F3')) {
+    columns.set(
+      'F3',
+      Float64Array.from(x, value => value + 0.5)
+    );
+  }
+  if (options.textLabels !== undefined) {
+    columns.set(
+      'C0',
+      BigInt64Array.from({ length: count }, (_, i) =>
+        BigInt(101 + ((start + i) % (options.textLabels?.length ?? 1)))
+      )
+    );
+  }
   if (channels.some(channel => channel.slot === 'I0')) {
     columns.set('I0Hi', high);
     columns.set('I0Lo', low);
@@ -190,6 +211,32 @@ export class SceneModel {
         ]),
       },
     });
+    if (options.textLabels !== undefined) {
+      const count = options.textLabels.length;
+      this.keys.apply({
+        type: 'delta',
+        added: {
+          rowKeys: Float64Array.from({ length: count }, (_, i) => groups + i),
+          columns: new Map<string, ColumnData>([
+            ['Kind', Int32Array.from({ length: count }, () => 1)],
+            ['Layer', new Int32Array(count)],
+            ['Axis', Array.from({ length: count }, () => '@text')],
+            [
+              'Id',
+              BigInt64Array.from({ length: count }, (_, i) => BigInt(101 + i)),
+            ],
+            ['Key', options.textLabels.map(label => `text:${label}`)],
+            ['Label', [...options.textLabels]],
+            [
+              'Order',
+              BigInt64Array.from({ length: count }, (_, i) => BigInt(i)),
+            ],
+          ]),
+        },
+        modified: { rowKeys: new Float64Array(), columns: new Map() },
+        removed: new Float64Array(),
+      });
+    }
   }
 
   /** Retain callbacks exactly as the production model does. */

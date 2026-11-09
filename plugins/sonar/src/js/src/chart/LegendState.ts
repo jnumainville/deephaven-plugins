@@ -17,7 +17,11 @@ export function legendState(
   format: TickFormatter
 ): readonly LegendItem[] {
   return [...renderer.groups.values()]
-    .filter(group => group.slots.length > 0)
+    .filter(
+      group =>
+        group.slots.length > 0 &&
+        renderer.layers.get(group.layer)?.options.show_legend !== false
+    )
     .map(group => {
       const layer = renderer.layers.get(group.layer);
       const id = group.group ?? BigInt(0);

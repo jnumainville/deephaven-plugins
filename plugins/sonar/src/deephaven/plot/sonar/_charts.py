@@ -35,6 +35,7 @@ def line(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -95,6 +96,7 @@ def line(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -194,6 +196,7 @@ def line(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -221,6 +224,7 @@ def scatter(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -281,6 +285,7 @@ def scatter(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -380,6 +385,7 @@ def scatter(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -407,6 +413,7 @@ def bar(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -467,6 +474,7 @@ def bar(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -566,6 +574,7 @@ def bar(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -593,6 +602,7 @@ def area(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -653,6 +663,7 @@ def area(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -752,6 +763,7 @@ def area(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
@@ -782,6 +794,7 @@ def ohlc(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -845,6 +858,7 @@ def ohlc(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -944,6 +958,7 @@ def ohlc(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x, "open": open, "high": high, "low": low, "close": close},
         **styling,
         **options,
@@ -974,6 +989,7 @@ def candlestick(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -1037,6 +1053,7 @@ def candlestick(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -1136,6 +1153,7 @@ def candlestick(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x, "open": open, "high": high, "low": low, "close": close},
         **styling,
         **options,
@@ -1162,6 +1180,7 @@ def histogram(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -1221,6 +1240,7 @@ def histogram(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -1320,6 +1340,7 @@ def histogram(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x},
         **styling,
         **options,
@@ -1347,6 +1368,7 @@ def heatmap(
     on_select: Callback | None = None,
     on_deselect: Callback | None = None,
     on_relayout: Callback | None = None,
+    on_annotation_click: Callback | None = None,
     color: Json = None,
     color_map: Json | Table = None,
     color_sequence: Json = None,
@@ -1407,6 +1429,7 @@ def heatmap(
         on_select: Box-selection summary callback.
         on_deselect: Callback when the selection is cleared.
         on_relayout: Settled zoom/pan range callback.
+        on_annotation_click: Annotation-row click callback.
         color: CSS color or numeric/categorical encoding.
         color_map: Optional map configuration for color.
         color_sequence: Optional sequence configuration for color.
@@ -1506,6 +1529,7 @@ def heatmap(
         on_select=on_select,
         on_deselect=on_deselect,
         on_relayout=on_relayout,
+        on_annotation_click=on_annotation_click,
         channels={"x": x, "y": y},
         **styling,
         **options,
