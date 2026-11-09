@@ -8,7 +8,27 @@ Tiers used in `## Stack` and `## Done when`:
 | --- | ------------------------------------------------------------------------------------------------------------- |
 | M   | MVP. Replaces `deephaven.plot.express` for cartesian finance/telemetry use.                                   |
 | A   | Advanced. Feature parity with plotly, vega, d3, echarts, matplotlib, TradingView, Grafana, Observable Plot.   |
-| P   | Performance. Above and beyond; may replace parts of the JS API or engine path with custom code. May not ship. |
+| P   | Performance. Above and beyond within Sonar's plotting path; does not replace the JS API, transport or engine internals. May not ship. |
+
+## Ownership boundary
+
+Sonar owns responsible data setup through existing supported Deephaven APIs,
+then the plotting path: validation, exact identities, arena/index storage,
+layout, styles, interaction, CPU/GPU synchronization and rendering. Source
+coercion, engine-side chart transforms, downsampling/LOD, column selection,
+bounded subscriptions, batching and resource cleanup remain in scope.
+
+Sonar does not own the underlying data delivery infrastructure. Custom transport,
+client/engine forks and repairs to native decoding/storage are out of scope for
+now; see `## Out of scope`. Use the public API correctly and document its limits
+rather than expanding the project to remove them. Internal abstractions may
+remain extensible without committing to an alternative transport.
+
+Performance acceptance separates Sonar-owned processing after data delivery
+from external preparation/delivery and API-access overhead. Keep end-to-end
+startup, throughput and responsiveness measurements visible as integration
+diagnostics/regression checks, not guarantees that require changing external
+infrastructure. A target blocked by that infrastructure is deferred, not passed.
 
 ## Python API
 
@@ -334,7 +354,7 @@ Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weight
 - Text: DOM for ≤ 5k labels (A); MSDF atlas with GPU label placement beyond (P).
 - Coordinates (polar, ternary, geo projections, 3D camera, log, percent/indexed) are vertex-shader functions; the CPU computes nothing per vertex.
 - Below `SonarChart.tsx` nothing touches `window`, `document` or CSS: the renderer takes a canvas handle (`HTMLCanvasElement` or `OffscreenCanvas`) and a resolved theme object; `DeltaSource` speaks typed arrays and int64 row ids.
-- P: render worker + `OffscreenCanvas`; one `GPUDevice` and one Flight channel per page across all figures; slab arena with compaction; frame budget 8 ms at 4K with degradation order AA → label placement → LOD refinement.
+- P: render worker + `OffscreenCanvas` for Sonar-owned work after supported API extraction; one `GPUDevice` per page across all figures; slab arena with compaction; frame budget 8 ms at 4K with degradation order AA → label placement → LOD refinement. Workers do not replace native ingestion or promise to remove its main-thread stalls.
 
 ## Benchmark
 
@@ -342,6 +362,11 @@ Spec (JSON, versioned): layout tree (vstack \| hstack \| overlay \| pane, weight
 The implemented driver measures the installed widget and real engine transport;
 it owns the server/browser lifecycle. Hardware acceptance and software CI
 regression measurements are explicitly separate.
+Plotting-only scenarios start with delivered typed batches and report arena,
+sync/upload, rendering and interaction costs separately. They complement, never
+stand in for, the installed-widget measurements. End-to-end absolute targets
+below are historical unmet aspirations where they depend on external delivery;
+they are not requirements to implement out-of-scope transport.
 
 | Command                                                                                       | Does                                         |
 | --------------------------------------------------------------------------------------------- | -------------------------------------------- |
@@ -378,7 +403,6 @@ regression measurements are explicitly separate.
 | `GEOMETRY_KEY_MISSING`    | Row key absent from geometry asset                       | Row skipped; count in legend                                                 |
 | `LAYOUT_TOO_LARGE`        | Force/sankey/beeswarm over 10⁴ items                     | Aggregate first                                                              |
 | `VRAM_BUDGET`             | Level 0 or per-group buffers exceed budget               | Server LOD used; warning in legend                                           |
-| `FLIGHT_UNAVAILABLE`      | `DoExchange` blocked                                     | JS API transport used; warning                                               |
 | `DEVICE_LOST`             | GPU device lost                                          | Re-initializes once, then shows the error                                    |
 
 Python raises `ValueError` for `UNSUPPORTED_COLUMN_TYPE`, `AXIS_TYPE_MISMATCH`, `HISTOGRAM_RANGE_EMPTY` at creation. The rest surface in the panel.
@@ -421,7 +445,6 @@ Python raises `ValueError` for `UNSUPPORTED_COLUMN_TYPE`, `AXIS_TYPE_MISMATCH`, 
 | `.../sonar/communication/`                                                                                                            | `FigureType`, `MessageStream`: `FIGURE`, `SPEC_PATCH`, `EVENT`, `PNG`                                                                                                  |
 | `plugins/sonar/src/js/src/SonarPlugin.ts`                                                                                             | `WidgetPlugin`, `supportedTypes: 'deephaven.plot.sonar.Figure'`                                                                                                        |
 | `.../js/src/transport/DeltaSource.ts`, `transport/jsapi/`                                                                             | Delta interface; JS API `subscribe` implementation                                                                                                                     |
-| `.../js/src/transport/flight/` (P)                                                                                                    | gRPC-web, Flight/Barrage, Arrow IPC, shared-ticket fetch                                                                                                               |
 | `.../js/src/model/SonarModel.ts`                                                                                                      | Spec, groups/categories maps, level selection, link bus, event send; DOM-free                                                                                          |
 | `.../js/src/model/MarkArena.ts`                                                                                                       | Row key → slot, per-group index lists, free list, delta apply; DOM-free                                                                                                |
 | `.../js/src/gpu/Backend.ts`, `gpu/webgpu/`, `gpu/webgl2/` (A)                                                                         | Device, buffers, pipelines, pick pass, WGSL/GLSL                                                                                                                       |
@@ -437,7 +460,7 @@ Python raises `ValueError` for `UNSUPPORTED_COLUMN_TYPE`, `AXIS_TYPE_MISMATCH`, 
 | `plugins/sonar/docs/`                                                                                                                 | Sidebar, one page per shortcut, grammar, styling, axes, interaction, events, linking                                                                                   |
 | `tests/sonar.spec.ts`                                                                                                                 | Playwright e2e                                                                                                                                                         |
 
-Dependencies: `deephaven-plugin`, `deephaven-plugin-utilities`, `@deephaven/plugin`, `@deephaven/jsapi-types`, `@deephaven/components`, `@webgpu/types`. A: `earcut`, `d3-geo` (projection math ported to WGSL), `topojson-client`. P: `apache-arrow`, `nice-grpc-web`, MSDF atlas build step.
+Dependencies: `deephaven-plugin`, `deephaven-plugin-utilities`, `@deephaven/plugin`, `@deephaven/jsapi-types`, `@deephaven/components`, `@webgpu/types`. A: `earcut`, `d3-geo` (projection math ported to WGSL), `topojson-client`. P: MSDF atlas build step. Custom transport dependencies are not planned.
 
 Code shape (Python):
 
@@ -456,7 +479,7 @@ Code shape (Python):
 - `i64` split: use Java `Long.rotateRight(v, 32)` and boxed `Long.intValue()` for the high word, and boxed `Long.intValue()` for the low word. Deephaven's parser rejects `>>`, and null-aware casts can change raw bits. Restore JS API null words to `0x80000000` before recombination. Instant/ZonedDateTime use epoch nanos, LocalDate epoch days, LocalTime nanos since midnight; the spec retains the dtype. The shader subtracts a per-frame origin in u32 math before converting to f32.
 - Slot map keyed by `(Layer, Lod, RowId)`; physical row keys locate transport changes only, never replace semantic identity. Unsafe physical keys (magnitude ≥ 2⁵³) fail explicitly. A filter swap diffs old and new snapshots by semantic identity and cell values, producing only the required dirty ranges.
 - `DeltaSource.start(onUpdate, onError)` delivers typed column-major `snapshot` or `delta` updates and closes idempotently. Deltas remove pre-shift keys, remap surviving physical keys simultaneously, then add/modify post-shift keys. `transport/jsapi/` adapts `SubscriptionTableData` without exposing native API objects to the model.
-- PR 2 live testing found that public JS API updates discard native shift ranges. The accepted MVP workaround reconciles the complete row-key index on every update: O(total subscribed rows), but no unchanged-cell reads or table resends. A native shift-aware transport (PR 43, or an upstream JS API enhancement) must remove this scan before claiming delta-only end-to-end performance. Arena-only benchmarks do not measure this cost.
+- PR 2 live testing found that public JS API updates discard native shift ranges. The accepted adapter reconciles the complete row-key index on every update: O(total subscribed rows), but no unchanged-cell reads or table resends. Removing that limitation through native shift exposure or replacement transport is out of scope. Do not claim delta-only end-to-end performance; arena-only benchmarks do not measure this cost.
 - Exported tables live in a figure-owned `LivenessScope`; `Figure.close()` releases this figure's ownership. Composed/imported values retain independent source references. Client disconnect must not close a figure shared with another client.
 - Arena: typed column buffers grown by doubling; active-bit tombstones + free list; exact dirty ranges and affected groups. PR 3 binds GPU buffers and issues `writeBuffer` per contiguous range. P: slabs and compaction at 25% free.
 - Per-group draw index rebuilt only for groups touched by a delta; tail append is O(1).
@@ -508,7 +531,7 @@ it contains no renderer.
 | 6   | M    | Styling v1                          | Channel registry + generated kwargs, color scales + colorbar, size, opacity, group symbol/width/dash, formula channels, `identity`, Table maps, `update_groups` rules, `update_layers` channel changes, `class_names`, CSS vars docs | 800    |
 | 6a  | M    | Group styling controls              | `style_map=Table` keyed by original `by` columns, one join for multiple styles, `by_style` automatic channel selection (default color), sparse requested keys schema, shared precedence/validation and live-delta tests; before PR7 | TBD |
 | 7   | M    | Pick + hover + legend               | Pick pass, hover modes, crosshair, tooltip templates, `hover_data`, last-value labels, legend toggle/isolate/search/virtualize/stats                                                                                                 | 800    |
-| 7a  | M    | Startup + ingestion                 | Full startup timeline and CPU profiling; dedicated initial snapshot indexing; investigate public bulk/immutable-table ingestion; preserve exact identities, replacement diffs and two subscriptions. Pull forward bulk transport if required; do not wait until PR43 for usable startup. | TBD |
+| 7a  | M    | Startup + plotting ingestion        | Full startup timeline and CPU profiling; dedicated initial snapshot indexing; responsible supported-API subscription/extraction; preserve exact identities, replacement diffs and two subscriptions. Separate external limits from internal costs; no custom transport or upstream changes. | TBD |
 | 8   | M    | Zoom, select, toolbar, render modes | Axis drag, box select + dim, toolbar, context menu, PNG, `Esc`, events (select/deselect/relayout/dblclick), persisted state, `interactive` presets, toggles, `max_fps`, `render_on`                                                  | 800    |
 | 9   | M    | Layout tree + named axes            | `/` `\|` tree, weights, `rect=`, shared axes, `+` broadcast/superimpose, named axes on any side, axis storage buffer                                                                                                                 | 800    |
 | 10  | M    | Annotations                         | Annotation layers in `marks`, hline/vline/rect/band/text/marker, table-driven, `on_annotation_click`                                                                                                                                 | 600    |
@@ -543,15 +566,16 @@ it contains no renderer.
 | 39  | A    | WebGL2 backend                      | GLSL generation, capability table, gallery on WebGL2                                                                                                                                                                                 | 800    |
 | 40  | A    | Streaming semantics                 | Pause = `snapshot()` + catch-up, `replay_scrub`, blink `decay`, `stale_after`, `latency_from` HUD/legend, `legend_stats_scope="visible"`                                                                                             | 700    |
 | 41  | A    | Vector columns + sparklines         | `ungroup` sources, `sn.sparklines` grid, `sn.state_timeline` run-length transform, `hover_table=` lazy join                                                                                                                          | 600    |
-| 42  | P    | Worker split                        | Render worker, `OffscreenCanvas`, message protocol, main thread chrome-only                                                                                                                                                          | 800    |
-| 43  | P    | Flight transport                    | gRPC-web, Flight/Barrage, Arrow decode, shared ticket, fallback                                                                                                                                                                      | 800    |
+| 42  | P    | Plotting worker split               | Render worker, `OffscreenCanvas`, owned typed-batch message protocol; move Sonar-owned work off the main thread without moving/replacing native JS API ingestion                                                                 | 800    |
 | 44  | P    | Arena v2                            | Slabs, compaction, VRAM budget, `shifted`                                                                                                                                                                                            | 600    |
 | 45  | P    | Compute LOD                         | M4 + density shaders, per-frame level choice, `eq_hist` on GPU                                                                                                                                                                      | 600    |
 | 46  | P    | GPU text                            | MSDF atlas, instanced glyphs, label placement shader                                                                                                                                                                                 | 800    |
-| 47  | P    | Page-level sharing                  | One device/Flight channel per page, `dashboard_50`                                                                                                                                                                                   | 400    |
+| 47  | P    | Page-level plotting sharing         | Shared GPU device and plotting-owned resources across figures, `dashboard_50`; no custom shared transport channel                                                                                                                   | 400    |
 
 ## Out of scope
 
+- Underlying data delivery infrastructure: custom Flight/Barrage/Arrow-wire clients, authentication/session/ticket/channel replacements, native JS API or engine forks/patches, private-internal bypasses, and upstream bulk-read/shift-exposure work. Native table materialization, decoding and per-cell lookup implementation are external limits, not Sonar repair projects. These are excluded from the PR stack and acceptance checklist, not queued for later implementation.
+- Guaranteed end-to-end startup, source-to-display latency or full-resolution ticking throughput that requires controlling those external components. Continue measuring and disclosing them; do not weaken correctness or report blocked targets as achieved. Supported-API setup and chart-side transforms/downsampling/LOD remain in scope.
 - Raster tile basemaps and map label datasets
 - Rasterization outside a browser engine (headless Chromium is in scope)
 - Non-Deephaven data sources
@@ -577,14 +601,14 @@ it contains no renderer.
 - [x] (PR 1) `(a + b) / c` produces one spec with two panes and three layers and reuses the source tables.
 - [x] (PR 2) `MarkArena` applies added/modified/removed and simultaneous shifts; complete 10k-row add/modify/remove batches plus dirty-range output apply under 50 ms each in Jest benchmarks. Physical keys at magnitude 2⁵³ or above fail loudly; semantic int64 ids remain exact.
 - [x] (PR 2) A real sorted ticking source keeps arena slots (future selection handles) stable through modifications, insertion-induced native shifts, and removal. A real filtered-source swap retains unchanged slots and produces zero unchanged channel writes. Selection UI and GPU uploads remain PRs 7/8 and 3.
-- [x] (PR 2) `transport/jsapi/` passes the reusable `DeltaSource` conformance suite, including shift-only updates; the Flight transport (PR 43) must run the same suite. This does not claim that Flight is implemented.
-- [ ] (PR 3) 200 groups × 50k points at 60 fps while ticking 10k rows/s; `--sn-grid-color` change recolors next frame; labels use the user's timezone.
+- [x] (PR 2) `transport/jsapi/` passes the reusable `DeltaSource` conformance suite, including shift-only updates. Keep the model contract transport-independent; implementing another transport is not required.
+- [ ] (PR 3) Plotting-path target: 200 groups × 50k resident points at 60 fps with delivered typed batches representing 10k rows/s; report native delivery separately. `--sn-grid-color` change recolors next frame; labels use the user's timezone. This is not equivalent to passing the historical end-to-end workload.
 - (PR 3 validation) CSS invalidation and exact-nanosecond timezone formatting pass tests. Headless Chromium exposes SwiftShader even with hardware requested; PR4 found native Metal in headed Chrome. 10M/60fps remains unverified. A prior 1M-row software run measured 0.061 fps; the opt-in hardware gate rejects software adapters before allocating the workload.
 - (PR 3 scope) Actual renderer/browser implementation is about 2,100 production lines, excluding tests; the original 800-line estimate was too low. The installed widget was verified against a real server with line/scatter charts and ticking autorange.
 - [x] (PR 3) Browser without WebGPU shows `WEBGPU_UNAVAILABLE`.
 - [x] (PR 3) Two figures share one `GPUDevice` request (unit tested); real browser rendering and one device-loss recovery pass; the renderer module imports nothing from `window` or `document` (lint rule).
 - [ ] (PR 6) `Sym=AAPL` has the same color in a line layer and an ohlc layer; colors survive a filter swap and a reload.
-- [ ] (PR 4) `line_by --groups 200 --rows 10_000_000 --rate 100_000` reports ≥ 60 fps, `cpu_ms/frame` ≤ 4, `ingest_rows/s` ≥ 100,000 on an M1-class laptop; `scatter_1m` first paint < 500 ms; CI gate fails on 20% regression.
+- [ ] (PR 4) Plotting-path target: 10M resident rows/200 groups with delivered batches representing 100k rows/s reports ≥ 60 fps and CPU frame work ≤ 4 ms on an M1-class laptop; measure arena application and upload separately. CI comparison fails on 20% regression. Historical native `line_by` 100k-row/s and `scatter_1m` <500 ms end-to-end certification remains unmet and is deferred where external delivery blocks it; existing `--assert-targets` checks retain their original meaning, not plotting-only certification.
 - [x] (PR 4 implementation) Real two-table benchmarks, completed-frame and optional GPU timestamps, stage/interaction diagnostics, HUD, exact hardware-target guards, and 20% comparison tests are implemented. Browser tests compare repeated circular rolling geometry with fresh-buffer pixels.
 - (PR 4 measured limit) Apple M1 Max (Metal), 1M rows/40 groups/10k rows/s/concurrent zoom: approximately 44-50 completed fps, 4-5 ms GPU, 0.75-0.9 ms CPU frame mean, ~200–370 ms update stalls, ~25-26 s first load. A 250 ms subscription interval fell to ~2.5 fps; the default remains 1000 ms. The user chose to finish PR4 with these targets explicitly unmet rather than move shift-aware/off-thread transport into this PR.
 - (PR 4 startup gate) The exact static 1M-row/single-group native scatter scenario reached ~77 fps during zoom but took 20.4 s to first paint. Its `--assert-targets` run correctly failed the 500 ms threshold; 10M/200-group/100k ticking hardware acceptance is still unverified.
@@ -627,14 +651,14 @@ it contains no renderer.
 - [ ] (PR 19) Stacked, normalized and wiggle stacks tick correctly with group add/remove.
 - [ ] (PR 21) `scale_mode="percent"` rebases to the left edge on every relayout.
 - [ ] (PR 22) 200 facets appear and disappear with the facet column.
-- [ ] (PR 23) `scatter_density_50m` first paint < 2 s; colorbar brushing filters visible points.
+- [ ] (PR 23) `scatter_density_50m` plots delivered density/LOD data within 2 s; report source aggregation and native delivery separately, without claiming 50M raw rows were transferred within that budget. Colorbar brushing filters visible points.
 - [ ] (PR 24) OHLC switches 1m → 1h on zoom with a single filter swap.
 - [ ] (PR 26) Treemap from a `rollup` drills down and back via breadcrumb.
 - [ ] (PR 27) `sn.pivot(t, rows=["Desk", "Strategy"], columns="Month", values="Pnl")` renders grouped bars that drill from Desk to Strategy and tick; `kind="heatmap"` renders the same data as a matrix; `from_pivot` on a Core+ pivot matches `sn.pivot` on its source.
 - [ ] (PR 28) Lasso and multi-brush selections persist through ticks, emit select/deselect callbacks, and create no selection or view input tables.
 - [ ] (PR 29) A drawn trend line persists across reload and appears in `Figure.drawings`.
 - [ ] (PR 29) A drawing-free figure creates no drawing input table, including after opening the toolbar or reading empty `drawings`; first create/restore allocates it once, and figure close releases ownership.
-- [ ] (PR 40) ⏸ freezes the chart while the source ticks; ⏵ catches up with no missing rows; a blink source fades prints over `decay`; `latency_from` reports under 100 ms on localhost.
+- [ ] (PR 40) ⏸ freezes the chart while the source ticks; ⏵ catches up with no missing rows; a blink source fades prints over `decay`; `latency_from` reports observed source-to-display latency, separating delivery from plotting cost. No <100 ms end-to-end guarantee over the native API.
 - [ ] (PR 41) `sn.line` on a `group_by` output renders one line per row; `sn.sparklines` with 1,000 rows renders at 60 fps; `state_timeline` ticks as states change; `hover_table=` shows a joined column without widening `marks`.
 - [ ] (PR 30) World choropleth, 250 regions, ticks at 10 Hz; geometry uploads once.
 - [ ] (PR 31) 10⁴-node force graph lays out under 2 s on the CPU.
@@ -643,9 +667,8 @@ it contains no renderer.
 - [ ] (PR 36) Legend and toolbar operate by keyboard; axe-core reports no critical issues.
 - [ ] (PR 37) With `budget="auto"` and a forced 4 ms budget, the chart drops AA then the pick pass and restores both when load falls.
 - [ ] (PR 39) M gallery passes on WebGL2 with flagged features disabled.
-- [ ] (PR 42) Main thread under 2 ms/frame while ticking 100k rows/s.
-- [ ] (PR 7a) Account for model creation through the first GPU-completed frame; compare identical native 1M-row static and ticking workloads before/after. Target low-single-digit seconds for full-resolution 1M-row localhost startup, without sampling or weakening identity/shift/null correctness. Report unmet targets and native-API wait separately from Sonar extraction/storage. Workers alone are not a startup fix. First measured static improvement: 18.61 s -> 8.71 s (M1 Max, Chromium 147, server 42.7); timeline/profiling, first-snapshot indexing and immutable full-range subscriptions implemented. Goal remains unmet: ~6.10 s before the marks event, and refreshing sources still require native full-table storage. Pull forward PR43's public bulk/shift-aware transport work before considering startup complete.
-- [ ] (PR 43) 10M-row snapshot reaches GPU memory under 3 s on localhost; fallback engages when `DoExchange` is blocked.
+- [ ] (PR 42) Sonar-owned main-thread plotting work under 2 ms/frame with delivered batches representing 100k rows/s; native API extraction/materialization stays separately measured and is not covered by this budget.
+- [ ] (PR 7a) Account for model creation through the first GPU-completed frame; compare identical native 1M-row static and ticking workloads before/after. Optimize Sonar-owned indexing/storage and supported-API setup without weakening identity/shift/null correctness; attribute external API costs separately. First measured static improvement: 18.61 s -> 8.71 s (M1 Max, Chromium 147, server 42.7); timeline/profiling, first-snapshot indexing and immutable full-range subscriptions implemented. Repeat: 8.72 s; ticking 1M/40 groups/10k source rows/s: 19.98 s startup and 44.8 completed fps. The former low-single-digit end-to-end goal is unmet and deferred, not an obligation to replace transport. Remaining internal optimizations stay in scope.
 - [ ] (PR 44) 24 h of `churn` holds VRAM within 1.3× live data.
 - [ ] (PR 45) 100M points in VRAM render at 60 fps at any zoom with M4 computed per frame.
 - [ ] (PR 46) 10⁶ labels placed without overlap at 60 fps.

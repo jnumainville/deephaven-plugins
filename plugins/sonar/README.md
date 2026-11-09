@@ -693,9 +693,13 @@ fell to ~2.5 fps because full-index scans and startup backlog overwhelmed the
 browser. Native event data cannot safely be retained for deferred cell reads.
 Static native 1M scatter zoom reached about 77 fps, but first paint took 20.4 s;
 the strict 500 ms startup gate correctly failed.
-PR4 therefore keeps the correct public-API transport and documents its limit;
-shift-aware/off-main-thread transport and progressive loading remain follow-up
-work, not claimed renderer improvements.
+Sonar therefore keeps the correct public-API transport and documents its limit.
+Custom transport, upstream API changes and native storage/decoder repairs are
+out of scope for now. Supported-API setup, chart-side downsampling/LOD and
+plotting-owned storage/rendering optimizations remain in scope. Workers may move
+Sonar-owned plotting work, but are not a promise to repair native ingestion.
+End-to-end measurements and the existing strict `--assert-targets` checks remain
+diagnostics; unmet external-delivery-dependent targets are deferred, not passed.
 
 PR7a adds a dedicated first-snapshot arena initializer and uses one complete
 positional viewport subscription per **explicitly immutable** table. It still
@@ -712,9 +716,11 @@ initial extraction fell from **9.39 s to 1.76 s**, and arena application from
 About **6.10 s still elapsed before the marks event** (server, transfer and native
 JS API materialization combined). PR7a's low-single-digit startup goal is **not
 met**, nor does this static-table optimization establish faster ticking startup.
-Public full-table reads expose individual cells, not typed-array chunks;
-bulk/shift-aware transport must move forward rather than treating a worker or
-renderer optimization as a solution to that remaining bottleneck.
+Public full-table reads expose individual cells, not typed-array chunks. Sonar
+does not plan to replace that infrastructure: its optimization boundary is
+responsible supported-API data setup/extraction and the plotting path after
+delivery. Continue reporting external costs separately; a worker or renderer
+optimization does not remove that bottleneck.
 
 A repeat static run measured **8.72 s**. The final native 1M-row/40-group
 `line_by` run at 10k source rows/s measured **19.98 s** startup and **44.8
