@@ -96,6 +96,16 @@ export class SonarModel {
 
   private readonly lod: LodRequests;
 
+  /** Observe refinement separately from table updates so status does not rebuild geometry. */
+  subscribeLod(listener: (loading: boolean) => void): () => void {
+    return this.lod.subscribe(listener);
+  }
+
+  /** Keep expensive replacement snapshots out of active wheel and pointer gestures. */
+  setLodNavigating(active: boolean): void {
+    this.lod.setNavigating(active);
+  }
+
   /** Request a coalesced compound marks view only for figures carrying a server pyramid. */
   updateLod(layers: readonly LodChoice[]): void {
     if (
@@ -110,7 +120,7 @@ export class SonarModel {
     private readonly api: JsApiEvents,
     private readonly widget: WidgetHandle,
     makeSource?: SourceFactory,
-    updateIntervalMs = 1000
+    updateIntervalMs?: number
   ) {
     this.events = new EventRequests(widget);
     this.makeSource =
@@ -120,13 +130,18 @@ export class SonarModel {
           api,
           table,
           this.performance,
-          updateIntervalMs,
+          updateIntervalMs ??
+            (this.spec?.layers.some(
+              layer => layer.options.lod !== undefined
+            ) === true
+              ? 100
+              : 1000),
           name
         ));
     this.lod = new LodRequests(
       widget,
       table => this.makeSource(table, 'marks'),
-      source => this.replaceMarks(source),
+      (source, signal) => this.replaceMarks(source, signal),
       error => this.fail(error)
     );
   }
@@ -249,7 +264,11 @@ export class SonarModel {
   }
 
   /** Replace the marks source only after its first snapshot, diffing unchanged rows. */
-  replaceMarks(source: DeltaSource): Promise<void> {
+  replaceMarks(source: DeltaSource, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted === true) {
+      source.close();
+      return Promise.reject(new Error('MARKS_REPLACEMENT_ABORTED'));
+    }
     if (this.disposed || !this.loaded.has('marks')) {
       source.close();
       return Promise.reject(new Error('MODEL_LIFECYCLE: marks are not ready'));
@@ -261,17 +280,25 @@ export class SonarModel {
       );
     }
     return new Promise((resolve, reject) => {
-      this.pending = { source, reject };
       let installed = false;
+      /** Remove cancellation ownership when a pending snapshot fails or is disposed. */
+      const rejectReplacement = (error: Error): void => {
+        signal?.removeEventListener('abort', abort);
+        reject(error);
+      };
       /** Keep the active source on pre-install failure; installed failures are terminal. */
       const fail = (error: Error): void => {
         if (installed) this.fail(error);
         else {
           source.close();
           this.pending = undefined;
-          reject(error);
+          rejectReplacement(error);
         }
       };
+      /** Abandon an uninstalled subscription before gesture input can trigger its decode. */
+      const abort = (): void => fail(new Error('MARKS_REPLACEMENT_ABORTED'));
+      this.pending = { source, reject: rejectReplacement };
+      signal?.addEventListener('abort', abort, { once: true });
       try {
         source.start(update => {
           try {
@@ -288,6 +315,7 @@ export class SonarModel {
               this.sources.set('marks', source);
               this.pending = undefined;
               installed = true;
+              signal?.removeEventListener('abort', abort);
               resolve();
             }
           } catch (error) {

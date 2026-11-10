@@ -39,10 +39,14 @@ class LodPyramid:
             replace(spec, layers=tuple(self.layers.values()))
         )[0]
         self.summaries: dict[int, Table] = {}
+        self.groups: dict[int, Table] = {}
         with self.resources.scope.open(), auto_locking_ctx(tables["marks"]):
             for layer in spec.layers:
                 raw = tables["marks"].where(f"Layer == {layer.id} && Lod == 0")
                 if algorithm(layer) is not None:
+                    self.groups[layer.id] = tables["keys"].where(
+                        f"Kind == 0 && Layer == {layer.id}"
+                    )
                     raw = coordinates(raw, layer)
                     pane = next(pane for pane in spec.panes if layer.id in pane.layers)
                     log_axes = tuple(
@@ -102,14 +106,7 @@ class LodPyramid:
                     span = (
                         float(high - low) if low is not None and high is not None else 0
                     )
-                    level = next(
-                        (
-                            i + 1
-                            for i, width in enumerate(cfg.widths)
-                            if width >= span / 1000
-                        ),
-                        len(cfg.widths),
-                    )
+                    level = self._coarse_level(id, span)
                 choices.append({"layer": id, "level": level})
         return self.select(choices)
 
@@ -151,14 +148,7 @@ class LodPyramid:
                         if bounds
                         else (high - low if low is not None and high is not None else 0)
                     )
-                    level = next(
-                        (
-                            i + 1
-                            for i, width in enumerate(cfg.widths)
-                            if width >= span / 1000
-                        ),
-                        len(cfg.widths),
-                    )
+                    level = self._coarse_level(id, float(span))
                 table = self.raw[id] if level == 0 else self._level(id, level, bounds)
                 if cfg is not None and level == 0 and raw.is_refreshing:
                     parts.append(self._guard_raw(id, raw, bounds))
@@ -167,6 +157,17 @@ class LodPyramid:
                     _align(self._filter(table, bounds, connected), self.schema)
                 )
             return cast(Table, merge(parts))
+
+    def _coarse_level(self, id: int, span: float) -> int:
+        """Target roughly 1,000 representatives across groups, not 1,000 buckets each."""
+        cfg = self.configs[id]
+        representatives = 4 if cfg.algorithm == "m4" else 1
+        groups = max(1, self.groups[id].size)
+        buckets = max(1.0, 1000 / (groups * representatives))
+        return next(
+            (i + 1 for i, width in enumerate(cfg.widths) if width >= span / buckets),
+            len(cfg.widths),
+        )
 
     def _guard_raw(
         self, id: int, raw: Table, bounds: tuple[int | float, int | float] | None
@@ -180,10 +181,7 @@ class LodPyramid:
             if bounds
             else (high - low if low is not None and high is not None else 0)
         )
-        level = next(
-            (i + 1 for i, width in enumerate(cfg.widths) if width >= span / 1000),
-            len(cfg.widths),
-        )
+        level = self._coarse_level(id, float(span))
         count = raw.agg_by(agg.count_("__lod_size")).update_view("__lod_guard=true")
         fallback = self._filter(
             self._level(id, level, bounds),

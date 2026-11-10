@@ -4,9 +4,10 @@ import { KeyIndex } from '../model/KeyIndex';
 import { SonarRenderer } from '../render/SonarRenderer';
 import { lodChoices } from '../render/LodSelection';
 import { LodRequests } from '../model/LodRequests';
+import type { DeltaSource } from '../transport/DeltaSource';
 import { sourceSummary, sourceExtent, validateLod } from '../model/LodMetadata';
 import type { Spec, Layer, Channel } from '../spec/sonar-spec';
-import type { WidgetHandle } from '../transport/jsapi/JsApiEvents';
+import type { TableHandle, WidgetHandle } from '../transport/jsapi/JsApiEvents';
 import { spec, marks, keys, mockTable, ManualSource, Events } from './fixtures';
 
 /** Present a tiny delivered level backed by a much larger whole-source summary. */
@@ -111,6 +112,25 @@ it('uses positive whole-source bounds for log axes instead of the filtered aggre
   expect(renderer.layerAxis(0, 'y').liveExtent).toEqual([1, 1000]);
 });
 
+it('budgets M4 representatives across source groups instead of multiplying pixel density per trace', () => {
+  const { renderer, index } = fixture();
+  const axis = renderer.layerAxis(0, 'x');
+  axis.manual = { ...axis.automatic, origin: BigInt(50000), min: 0, max: 1000 };
+  const single = lodChoices(renderer, 800, 600)[0].level;
+  index.apply({
+    type: 'delta',
+    added: keys(
+      Array.from({ length: 7 }, (_, i) => ({
+        id: BigInt(20 + i),
+        row: 100 + i,
+      }))
+    ),
+    modified: { rowKeys: new Float64Array(), columns: new Map() },
+    removed: new Float64Array(),
+  });
+  expect(lodChoices(renderer, 800, 600)[0].level).toBeGreaterThan(single);
+});
+
 it('requests finite ordered raw ranges when floating-point zoom endpoints coincide', () => {
   const { renderer } = fixture(false, true);
   const axis = renderer.layerAxis(0, 'x');
@@ -211,10 +231,14 @@ it('coalesces requests and waits for replacement snapshots before requesting the
   );
   const fail = jest.fn();
   const requests = new LodRequests(widget, () => source, replace, fail);
+  const loading = jest.fn();
+  requests.subscribe(loading);
+  expect(loading.mock.calls).toEqual([[false]]);
   requests.update([{ layer: 0, level: 4 }]);
   requests.update([{ layer: 0, level: 3 }]);
   await jest.advanceTimersByTimeAsync(100);
   expect(widget.sendMessage).toHaveBeenCalledTimes(1);
+  expect(loading.mock.calls).toEqual([[false], [true]]);
   expect(
     JSON.parse(jest.mocked(widget.sendMessage!).mock.calls[0][0] as string)
       .layers[0].level
@@ -238,8 +262,22 @@ it('coalesces requests and waits for replacement snapshots before requesting the
   finish?.();
   await jest.advanceTimersByTimeAsync(100);
   expect(widget.sendMessage).toHaveBeenCalledTimes(2);
+  expect(loading.mock.calls).toEqual([[false], [true]]);
+  requests.receive(
+    { type: 'LOD_MARKS', request: 2 },
+    { exportedObjects: [exported] }
+  );
+  await jest.advanceTimersByTimeAsync(0);
+  finish?.();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(loading.mock.calls).toEqual([[false], [true], [false]]);
+  requests.update([{ layer: 0, level: 2 }]);
+  requests.update([{ layer: 0, level: 0, range: ['100', '110'] }]);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(2);
   requests.close();
-  expect(table.close).toHaveBeenCalledTimes(1);
+  expect(loading.mock.calls).toEqual([[false], [true], [false]]);
+  expect(table.close).toHaveBeenCalledTimes(2);
   expect(fail).not.toHaveBeenCalled();
   jest.useRealTimers();
 });
@@ -296,5 +334,158 @@ it('closes late replacement tables and rejects duplicate responses without anoth
   await jest.advanceTimersByTimeAsync(0);
   expect(table.close).toHaveBeenCalledTimes(1);
   expect(fail).not.toHaveBeenCalled();
+  jest.useRealTimers();
+});
+
+it('holds requests for the full gesture and discards obsolete replies without fetching marks', async () => {
+  jest.useFakeTimers();
+  const widget: WidgetHandle = {
+    exportedObjects: [],
+    close: jest.fn(),
+    getDataAsString: () => '',
+    addEventListener: () => () => undefined,
+    sendMessage: jest.fn(),
+  };
+  const replace = jest.fn(async () => undefined);
+  const fail = jest.fn();
+  const requests = new LodRequests(
+    widget,
+    () => new ManualSource(),
+    replace,
+    fail
+  );
+  requests.update([{ layer: 0, level: 4 }]);
+  await jest.advanceTimersByTimeAsync(100);
+  requests.setNavigating(true);
+  const exported = {
+    type: 'Table',
+    fetch: jest.fn(async () => mockTable().table),
+    close: jest.fn(),
+    reexport: jest.fn(),
+  };
+  requests.receive(
+    { type: 'LOD_MARKS', request: 1 },
+    { exportedObjects: [exported] }
+  );
+  for (const level of [3, 2, 1]) {
+    requests.update([{ layer: 0, level }]);
+  }
+  await jest.advanceTimersByTimeAsync(3000);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(1);
+  expect(exported.fetch).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  requests.setNavigating(false);
+  expect(exported.close).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(2);
+  expect(
+    JSON.parse(jest.mocked(widget.sendMessage!).mock.calls[1][0] as string)
+      .layers
+  ).toEqual([{ layer: 0, level: 1 }]);
+  requests.close();
+  expect(fail).not.toHaveBeenCalled();
+  jest.useRealTimers();
+});
+
+it('holds a table fetched across a gesture and closes it if navigation supersedes it', async () => {
+  jest.useFakeTimers();
+  const widget: WidgetHandle = {
+    exportedObjects: [],
+    close: jest.fn(),
+    getDataAsString: () => '',
+    addEventListener: () => () => undefined,
+    sendMessage: jest.fn(),
+  };
+  const { table } = mockTable();
+  let fetched: ((value: TableHandle) => void) | undefined;
+  const exported = {
+    type: 'Table',
+    fetch: () =>
+      new Promise<TableHandle>(resolve => {
+        fetched = resolve;
+      }),
+    close: jest.fn(),
+    reexport: jest.fn(),
+  };
+  const replace = jest.fn(async () => undefined);
+  const fail = jest.fn();
+  const requests = new LodRequests(
+    widget,
+    () => new ManualSource(),
+    replace,
+    fail
+  );
+  requests.update([{ layer: 0, level: 4 }]);
+  await jest.advanceTimersByTimeAsync(100);
+  requests.receive(
+    { type: 'LOD_MARKS', request: 1 },
+    { exportedObjects: [exported] }
+  );
+  requests.setNavigating(true);
+  fetched?.(table);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(replace).not.toHaveBeenCalled();
+  requests.update([{ layer: 0, level: 1 }]);
+  requests.setNavigating(false);
+  expect(table.close).toHaveBeenCalledTimes(1);
+  expect(replace).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(100);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(2);
+  requests.close();
+  expect(fail).not.toHaveBeenCalled();
+  jest.useRealTimers();
+});
+
+it('cancels an already-subscribed replacement at gesture start and retries only after settling', async () => {
+  jest.useFakeTimers();
+  const widget: WidgetHandle = {
+    exportedObjects: [],
+    close: jest.fn(),
+    getDataAsString: () => '',
+    addEventListener: () => () => undefined,
+    sendMessage: jest.fn(),
+  };
+  const { table } = mockTable();
+  const exported = {
+    type: 'Table',
+    fetch: async () => table,
+    close: jest.fn(),
+    reexport: jest.fn(),
+  };
+  const replace = jest.fn(
+    (_source: DeltaSource, signal: AbortSignal) =>
+      new Promise<void>((_resolve, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => reject(new Error('MARKS_REPLACEMENT_ABORTED')),
+          { once: true }
+        );
+      })
+  );
+  const fail = jest.fn();
+  const requests = new LodRequests(
+    widget,
+    () => new ManualSource(),
+    replace,
+    fail
+  );
+  requests.update([{ layer: 0, level: 4 }]);
+  await jest.advanceTimersByTimeAsync(100);
+  requests.receive(
+    { type: 'LOD_MARKS', request: 1 },
+    { exportedObjects: [exported] }
+  );
+  await jest.advanceTimersByTimeAsync(0);
+  expect(replace).toHaveBeenCalledTimes(1);
+  requests.setNavigating(true);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(table.close).toHaveBeenCalledTimes(1);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(1);
+  requests.update([{ layer: 0, level: 1 }]);
+  requests.setNavigating(false);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(2);
+  expect(fail).not.toHaveBeenCalled();
+  requests.close();
   jest.useRealTimers();
 });

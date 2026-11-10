@@ -20,6 +20,19 @@ from deephaven.plot.sonar._register import FigureType
 class LodTest(unittest.TestCase):
     """Keep source identity, group extrema and table subscriptions independent of levels."""
 
+    def test_grouped_initial_density(self):
+        """Bound initial M4 representatives across all groups rather than per group."""
+        source = empty_table(20_000).update(
+            ["X=(long)ii", "Y=sin(ii * 0.1)", "G=ii % 4"]
+        )
+        figure = sn.line(source, "X", "Y", by="G", max_raw_rows=100)
+        pyramid = LodPyramid(figure._spec, figure.tables)
+        self.addCleanup(pyramid.close)
+        initial = rows(pyramid.initial())
+        self.assertLessEqual(len(initial), 1100)
+        self.assertEqual(4, len({row["GroupId"] for row in initial}))
+        self.assertTrue(all(row["Lod"] > 0 for row in initial))
+
     def test_grouped_m4_and_raw_budget(self):
         """Retain first/last/extrema and enforce the raw budget even for skewed data."""
         source = empty_table(200).update(
@@ -101,7 +114,8 @@ class LodTest(unittest.TestCase):
             pyramid = LodPyramid(figure._spec, figure.tables)
             self.addCleanup(pyramid.close)
             layer = from_dict(pyramid.spec).layers[0]
-            table = pyramid.select([{"layer": 0, "level": 1}]).update_view(
+            second = pyramid.configs[0].widths.index(10**9) + 1
+            table = pyramid.select([{"layer": 0, "level": second}]).update_view(
                 [
                     f"ExactX={scalar(layer.channels['x'])}",
                     f"BucketCount={scalar(layer.channels['lod:count'])}",
@@ -116,6 +130,28 @@ class LodTest(unittest.TestCase):
             self.assertTrue(
                 all(r["BucketStart"] <= r["ExactX"] < r["BucketEnd"] for r in records)
             )
+
+    def test_subsecond_refinement(self):
+        """Refine time buckets below one second before the raw budget is affordable."""
+        source = empty_table(1000).update(
+            [
+                "X=parseInstant(`2024-03-08T14:30:00Z`).plusNanos(ii * 1000000L)",
+                "Y=ii % 10 == 4 ? 100.0 : sin(ii * 0.1)",
+            ]
+        )
+        figure = sn.line(source, "X", "Y", max_raw_rows=10)
+        self.addCleanup(figure.close)
+        pyramid = LodPyramid(figure._spec, figure.tables)
+        self.addCleanup(pyramid.close)
+        widths = pyramid.configs[0].widths
+        self.assertEqual(1, widths[0])
+        sizes = []
+        for width in (10**9, 100_000_000, 15_000_000, 5_000_000):
+            level = widths.index(width) + 1
+            table = pyramid.select([{"layer": 0, "level": level}])
+            sizes.append(table.size)
+            self.assertEqual(100, max(r["F0"] for r in rows(table)))
+        self.assertEqual(sorted(set(sizes)), sizes)
 
     def test_live_raw_budget_and_java_messages(self):
         """Guard ticking raw views in the engine and accept Core's actual byte-array payload."""

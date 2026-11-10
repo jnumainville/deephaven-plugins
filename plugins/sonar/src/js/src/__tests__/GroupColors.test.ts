@@ -30,4 +30,17 @@ it('assigns distinct consecutive slots despite hash modulo collisions and compac
   expect(colors.slots.get(ids[2])).toBe(2);
   colors.update([...groups, { ...groups[1], id: '1/0/21', layer: 1 }], false);
   expect(colors.slots.size).toBe(3);
+  const original = [...colors.slots.entries()];
+  colors.update(
+    [...groups]
+      .reverse()
+      .map(group => ({ ...group, id: `0/4/${group.group}` })),
+    false
+  );
+  expect([...colors.slots.entries()]).toEqual(original);
+  colors.update([groups[2]], false, [0]);
+  expect([...colors.slots.entries()]).toEqual(original);
+  index.apply({ type: 'snapshot', rows: keys([{ id: ids[2] }]) });
+  colors.update([groups[2]], false, [0]);
+  expect([...colors.slots.entries()]).toEqual([[ids[2], 0]]);
 });

@@ -87,7 +87,7 @@ export class ChartController {
       SonarModel,
       'spec' | 'arena' | 'keys' | 'subscribe' | 'performance'
     > &
-      Partial<Pick<SonarModel, 'events' | 'updateLod'>>,
+      Partial<Pick<SonarModel, 'events' | 'updateLod' | 'setLodNavigating'>>,
     private format: TickFormatter,
     private readonly publish: (chrome: ChartChrome) => void,
     private readonly onError: (error: Error) => void,
@@ -118,7 +118,15 @@ export class ChartController {
       (box, complete, mode) => this.controls.box(box, complete, mode),
       point => this.controls.doubleClick(point),
       model.spec?.options.interactive === undefined ||
-        model.spec.options.interactive === 'full'
+        model.spec.options.interactive === 'full',
+      active => {
+        this.element.toggleAttribute('data-sonar-navigating', active);
+        if (!active && !this.closed && this.renderer !== undefined) {
+          model.updateLod?.(lodChoices(this.renderer, this.width, this.height));
+        }
+        model.setLodNavigating?.(active);
+        this.invalidate();
+      }
     );
     this.controls = new ChartViewControls(
       element,
@@ -289,7 +297,7 @@ export class ChartController {
         this.theme = resolveTheme(this.element);
         this.themeDirty = false;
       }
-      if (this.dataDirty) {
+      if (this.dataDirty && (!this.navigation.active || this.restorePending)) {
         this.controls.sync();
         const syncAt = monitor.enabled ? performance.now() : 0;
         this.renderer.sync();

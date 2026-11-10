@@ -16,6 +16,20 @@ export class LodRequests {
 
   private installed = '';
 
+  private requested = '';
+
+  private navigating = false;
+
+  private navigation = 0;
+
+  private sentNavigation = 0;
+
+  private response?: Pick<dh.WidgetMessageDetails, 'exportedObjects'>;
+
+  private fetched?: TableHandle;
+
+  private replacement?: AbortController;
+
   private request = 0;
 
   private pending = false;
@@ -30,13 +44,49 @@ export class LodRequests {
 
   private table?: TableHandle;
 
+  private loading = false;
+
+  private readonly listeners = new Set<(loading: boolean) => void>();
+
   /** Keep lifecycle and error reporting with the parent model, not the chart. */
   constructor(
     private readonly widget: WidgetHandle,
     private readonly source: (table: TableHandle) => DeltaSource,
-    private readonly replace: (source: DeltaSource) => Promise<void>,
+    private readonly replace: (
+      source: DeltaSource,
+      signal: AbortSignal
+    ) => Promise<void>,
     private readonly fail: (error: Error) => void
   ) {}
+
+  /** Observe replacement work without invalidating renderer data on status-only changes. */
+  subscribe(listener: (loading: boolean) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.loading);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Publish only loading transitions; navigation continues using the current marks. */
+  private setLoading(loading: boolean): void {
+    if (this.loading === loading) return;
+    this.loading = loading;
+    this.listeners.forEach(listener => listener(loading));
+  }
+
+  /** Hold replies and requests during input; install only the final settled view. */
+  setNavigating(active: boolean): void {
+    if (this.closed || active === this.navigating) return;
+    this.navigating = active;
+    if (active) {
+      this.navigation += 1;
+      clearTimeout(this.timer);
+      this.timer = undefined;
+      this.replacement?.abort();
+    } else {
+      this.consume();
+      if (this.latest !== undefined) this.update(this.latest.layers);
+    }
+  }
 
   /** Queue the newest view without sending a control message for every input frame. */
   update(layers: readonly LodChoice[]): void {
@@ -44,6 +94,7 @@ export class LodRequests {
     this.latest = { signature, layers };
     if (
       this.closed ||
+      this.navigating ||
       this.pending ||
       this.timer !== undefined ||
       signature === this.installed
@@ -59,12 +110,18 @@ export class LodRequests {
   /** Send only one compound view and wait for its first marks snapshot before another. */
   private send(): void {
     if (this.closed || this.pending || this.latest === undefined) return;
+    if (this.latest.signature === this.installed) {
+      this.setLoading(false);
+      return;
+    }
     if (this.widget.sendMessage === undefined) {
       this.fail(new Error('LOD_TRANSPORT_UNAVAILABLE'));
       return;
     }
-    this.installed = this.latest.signature;
+    this.requested = this.latest.signature;
+    this.sentNavigation = this.navigation;
     this.pending = true;
+    this.setLoading(true);
     this.request += 1;
     this.timeout = setTimeout(
       () => this.fail(new Error('LOD_VIEW_TIMEOUT')),
@@ -123,10 +180,47 @@ export class LodRequests {
       throw new Error('INVALID_LOD_RESPONSE: expected one marks table');
     }
     this.installing = true;
+    this.response = detail;
+    this.consume();
+    return true;
+  }
+
+  /** Retire an obsolete navigation reply before fetching or decoding its marks. */
+  private consume(): void {
+    if (this.navigating) return;
+    if (this.fetched !== undefined) {
+      const handle = this.fetched;
+      this.fetched = undefined;
+      this.installTable(handle).catch(reason =>
+        this.fail(reason instanceof Error ? reason : new Error(String(reason)))
+      );
+      return;
+    }
+    if (this.response === undefined) return;
+    const detail = this.response;
+    this.response = undefined;
+    if (
+      this.sentNavigation !== this.navigation &&
+      this.latest?.signature !== this.requested
+    ) {
+      detail.exportedObjects.forEach(reference => reference.close());
+      this.finish(false);
+      return;
+    }
     this.install(detail).catch(reason =>
       this.fail(reason instanceof Error ? reason : new Error(String(reason)))
     );
-    return true;
+  }
+
+  /** Complete one request without mistaking discarded views for installed coverage. */
+  private finish(installed: boolean): void {
+    if (installed) this.installed = this.requested;
+    this.pending = false;
+    this.installing = false;
+    clearTimeout(this.timeout);
+    if (this.latest !== undefined && this.latest.signature !== this.installed) {
+      this.update(this.latest.layers);
+    } else this.setLoading(false);
   }
 
   /** Make the replacement snapshot atomic; existing marks remain visible while loading. */
@@ -150,11 +244,36 @@ export class LodRequests {
       handle.close();
       return;
     }
+    if (this.navigating) {
+      this.fetched = handle;
+      return;
+    }
+    await this.installTable(handle);
+  }
+
+  /** Recheck asynchronous arrivals before subscribing an obsolete navigation snapshot. */
+  private async installTable(handle: TableHandle): Promise<void> {
+    if (
+      this.sentNavigation !== this.navigation &&
+      this.latest?.signature !== this.requested
+    ) {
+      handle.close();
+      this.finish(false);
+      return;
+    }
+    const replacement = new AbortController();
+    this.replacement = replacement;
     try {
-      await this.replace(this.source(handle));
+      await this.replace(this.source(handle), replacement.signal);
     } catch (reason) {
       handle.close();
+      if (replacement.signal.aborted) {
+        this.finish(false);
+        return;
+      }
       throw reason;
+    } finally {
+      if (this.replacement === replacement) this.replacement = undefined;
     }
     if (this.closed) {
       handle.close();
@@ -162,10 +281,7 @@ export class LodRequests {
     }
     this.table?.close();
     this.table = handle;
-    this.pending = false;
-    this.installing = false;
-    clearTimeout(this.timeout);
-    if (this.latest !== undefined) this.update(this.latest.layers);
+    this.finish(true);
   }
 
   /** Stop timers and close only the current replacement handle, not shared figure tables. */
@@ -173,7 +289,14 @@ export class LodRequests {
     this.closed = true;
     clearTimeout(this.timer);
     clearTimeout(this.timeout);
+    this.replacement?.abort();
+    this.response?.exportedObjects.forEach(reference => reference.close());
+    this.response = undefined;
+    this.fetched?.close();
+    this.fetched = undefined;
     this.table?.close();
     this.table = undefined;
+    this.setLoading(false);
+    this.listeners.clear();
   }
 }

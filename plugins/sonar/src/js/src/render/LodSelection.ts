@@ -53,8 +53,11 @@ export function lodChoices(
       height,
       renderer.paneLayers.get(layer.id)
     ).width;
+    const groups = Math.max(1, renderer.keys.groupEntries(layer.id).length);
+    const representatives = options.algorithm === 'm4' ? 4 : 1;
+    const buckets = Math.max(1, (pixels * 2) / (groups * representatives));
     const candidate = widths.findIndex(
-      bucket => Number(bucket) >= span / Math.max(1, pixels * 2)
+      bucket => Number(bucket) >= span / buckets
     );
     let level = candidate === -1 ? widths.length : candidate + 1;
     if (estimated * 1.5 <= limit) level = 0;

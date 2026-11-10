@@ -61,6 +61,60 @@ function setup(): {
   };
 }
 
+it.each([
+  [false, undefined, 1000],
+  [true, undefined, 100],
+  [true, 250, 250],
+] as const)(
+  'uses the production subscription interval for LOD=%s, override=%s',
+  async (lod, override, expected) => {
+    const { widget, markTable, keyTable } = setup();
+    const base = spec();
+    const value = lod
+      ? {
+          ...base,
+          levels: [0, 1],
+          layers: base.layers.map(layer => ({
+            ...layer,
+            options: {
+              ...layer.options,
+              lod: { algorithm: 'm4', widths: ['1'], max_raw_rows: 5000 },
+            },
+            channels: {
+              ...layer.channels,
+              ...Object.fromEntries(
+                ['start', 'end', 'count', 'min', 'max', 'first', 'last'].map(
+                  (name, index) => [
+                    `lod:${name}`,
+                    {
+                      ...(index < 3 ? layer.channels.x : layer.channels.y),
+                      column: `__lod_${name}`,
+                      slot: index < 3 ? `I${index + 1}` : `F${index - 2}`,
+                    },
+                  ]
+                )
+              ),
+            },
+          })),
+        }
+      : base;
+    jest.mocked(widget.getDataAsString).mockReturnValue(
+      JSON.stringify({
+        type: 'FIGURE',
+        spec: value,
+        tables: { marks: 0, keys: 1 },
+      })
+    );
+    const model = new SonarModel(api, widget, undefined, override);
+    await model.start();
+    expect(model.getState().status).not.toBe('error');
+    for (const table of [markTable, keyTable]) {
+      expect(table.subscribe).toHaveBeenCalledWith(table.columns, expected);
+    }
+    model.close();
+  }
+);
+
 it('fetches exactly two exports once and becomes ready only after both snapshots', async () => {
   const { model, exports, markSource, keySource } = setup();
   model.performance.enabled = true;
@@ -148,6 +202,28 @@ it('rejects a failed replacement but keeps the active source alive', async () =>
   await expect(failure).rejects.toThrow('replacement failed');
   expect(markSource.closed).toBe(false);
   expect(replacement.closed).toBe(true);
+  model.close();
+});
+
+it('cancels a replacement snapshot when navigation starts without retiring active marks', async () => {
+  const { model, markSource } = setup();
+  await model.start();
+  markSource.emit({ type: 'snapshot', rows: marks([{ id: BigInt(1) }]) });
+  const replacement = new ManualSource();
+  const controller = new AbortController();
+  const cancelled = expect(
+    model.replaceMarks(replacement, controller.signal)
+  ).rejects.toThrow('MARKS_REPLACEMENT_ABORTED');
+  controller.abort();
+  await cancelled;
+  expect(replacement.closed).toBe(true);
+  expect(markSource.closed).toBe(false);
+  expect(model.getState().rows).toBe(1);
+  const next = new ManualSource();
+  const installed = model.replaceMarks(next);
+  next.emit({ type: 'snapshot', rows: marks([{ id: BigInt(2) }]) });
+  await installed;
+  expect(markSource.closed).toBe(true);
   model.close();
 });
 

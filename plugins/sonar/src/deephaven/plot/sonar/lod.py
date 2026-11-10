@@ -87,6 +87,11 @@ def config(layer: Layer, span: int | float, count: int) -> LodConfig:
     if x.type == "i64":
         if x.dtype in ("java.time.Instant", "java.time.ZonedDateTime"):
             widths.extend(
+                unit * step
+                for unit in (1, 1_000, 1_000_000)
+                for step in (1, 5, 15, 100, 500)
+            )
+            widths.extend(
                 seconds * 10**9
                 for seconds in (1, 5, 15, 60, 300, 900, 3600, 14400, 86400, 604800)
             )

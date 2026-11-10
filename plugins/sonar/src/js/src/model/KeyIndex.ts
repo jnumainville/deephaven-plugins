@@ -139,6 +139,16 @@ export class KeyIndex {
     return this.entries.get(`0/${layer}/""/${id}`)?.values().next().value;
   }
 
+  /** List source groups even when a filtered marks view contains none of their rows. */
+  groupEntries(layer: number): readonly KeyEntry[] {
+    const groups: KeyEntry[] = [];
+    for (const owners of this.entries.values()) {
+      const { value } = owners.values().next();
+      if (value?.kind === 0 && value.layer === layer) groups.push(value);
+    }
+    return groups;
+  }
+
   /** Look up an active category descriptor on a particular named axis. */
   category(layer: number, axis: string, id: bigint): KeyEntry | undefined {
     return this.entries

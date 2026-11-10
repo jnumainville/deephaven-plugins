@@ -592,7 +592,10 @@ export class SonarRenderer {
     });
     this.assignments.update(
       this.groups.values(),
-      this.spec.options.style_persistent === true
+      this.spec.options.style_persistent === true,
+      [...this.layers.values()]
+        .filter(layer => layer.options.lod !== undefined)
+        .map(layer => layer.id)
     );
     for (const style of this.styles.values()) {
       style.groupSlots = this.assignments.slots;

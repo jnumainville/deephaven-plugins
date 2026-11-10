@@ -25,6 +25,10 @@ export class ChartNavigation {
 
   mode: NavigationMode = 'pan';
 
+  active = false;
+
+  private settle?: ReturnType<typeof setTimeout>;
+
   constructor(
     private readonly element: HTMLDivElement,
     private readonly renderer: () => SonarRenderer | undefined,
@@ -42,7 +46,8 @@ export class ChartNavigation {
       x: number;
       y: number;
     }) => void = () => undefined,
-    private readonly selectionEnabled = true
+    private readonly selectionEnabled = true,
+    private readonly activity: (active: boolean) => void = () => undefined
   ) {
     if (!enabled) return;
     element.addEventListener('wheel', this.wheel, { passive: false });
@@ -58,6 +63,21 @@ export class ChartNavigation {
     return this.drag !== undefined;
   }
 
+  /** Keep geometry and remote refinement steady until the entire gesture settles. */
+  private touch(): void {
+    clearTimeout(this.settle);
+    if (!this.active) {
+      this.active = true;
+      this.activity(true);
+    }
+    this.settle = setTimeout(() => {
+      this.settle = undefined;
+      if (this.drag !== undefined) return;
+      this.active = false;
+      this.activity(false);
+    }, 250);
+  }
+
   /** Cancel pointer capture and box chrome, including Escape during a drag. */
   cancel(): void {
     const { drag } = this;
@@ -67,6 +87,7 @@ export class ChartNavigation {
     if (this.element.hasPointerCapture(drag.id)) {
       this.element.releasePointerCapture(drag.id);
     }
+    this.touch();
   }
 
   point(
@@ -98,6 +119,7 @@ export class ChartNavigation {
     if (ChartNavigation.chrome(event)) return;
     const point = this.point(event.clientX, event.clientY);
     if (point === undefined) return;
+    this.touch();
     this.input();
     event.preventDefault();
     const [, height] = this.size();
@@ -159,6 +181,7 @@ export class ChartNavigation {
     };
     this.element.focus({ preventScroll: true });
     this.element.setPointerCapture(event.pointerId);
+    this.touch();
   };
 
   private move = (event: PointerEvent): void => {
@@ -203,6 +226,7 @@ export class ChartNavigation {
       );
     }
     this.drag = { ...this.drag, x: event.clientX, y: event.clientY };
+    this.touch();
     this.input();
     this.invalidate();
     this.changed();
@@ -247,6 +271,7 @@ export class ChartNavigation {
     if (this.element.hasPointerCapture(event.pointerId)) {
       this.element.releasePointerCapture(event.pointerId);
     }
+    this.touch();
   };
 
   private reset = (event: MouseEvent): void => {
@@ -273,5 +298,9 @@ export class ChartNavigation {
     this.element.removeEventListener('lostpointercapture', this.up);
     this.element.removeEventListener('dblclick', this.reset);
     this.cancel();
+    clearTimeout(this.settle);
+    const wasActive = this.active;
+    this.active = false;
+    if (wasActive) this.activity(false);
   }
 }

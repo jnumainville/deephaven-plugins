@@ -63,7 +63,7 @@ async function open(page: Page): Promise<void> {
         },
       ],
     };
-    const scene = create({ spec, rows: 0, groups: 1 });
+    const scene = create({ spec, rows: 0, groups: 1, profiling: true });
     window.sonarLod = scene;
     scene.model.keys.apply({
       type: 'delta',
@@ -152,6 +152,13 @@ test('replaces coarse rows with raw rows without resetting the manual viewport',
   page,
 }) => {
   await open(page);
+  const fullSpan = await page.evaluate(() => {
+    const axis = window.sonarLod.state.chrome?.axes.find(
+      value => value.id === 'x'
+    );
+    if (axis === undefined) throw new Error('Missing x axis');
+    return axis.scale.max - axis.scale.min;
+  });
   await page.locator('canvas').hover();
   await page.mouse.wheel(0, -120);
   await expect
@@ -161,6 +168,23 @@ test('replaces coarse rows with raw rows without resetting the manual viewport',
       )
     )
     .toBeGreaterThan(0);
+  const pending = await page.evaluate(async () => {
+    await window.sonarLod.controller.png();
+    const axis = window.sonarLod.state.chrome?.axes.find(
+      value => value.id === 'x'
+    );
+    if (axis === undefined) throw new Error('Missing x axis');
+    return {
+      span: axis.scale.max - axis.scale.min,
+      levels: [
+        ...(window.sonarLod.model.arena.columns.get('Lod') ?? []),
+      ].filter(
+        (_level, slot) => window.sonarLod.model.arena.active[slot] === 1
+      ),
+    };
+  });
+  expect(pending.span).toBeLessThan(fullSpan);
+  expect(pending.levels).toEqual([2, 2, 2]);
   const before = await page.evaluate(
     () =>
       window.sonarLod.state.chrome?.axes.map(axis => [
@@ -184,4 +208,93 @@ test('replaces coarse rows with raw rows without resetting the manual viewport',
     )
   ).toEqual(before);
   expect(await page.evaluate(() => window.sonarLod.state.errors)).toEqual([]);
+});
+
+test('zooms current geometry throughout a wheel burst and flushes data only after quiet input', async ({
+  page,
+}) => {
+  await open(page);
+  const before = await page.evaluate(() => {
+    const axis = window.sonarLod.state.chrome?.axes[0];
+    if (axis === undefined) throw new Error('Missing axis');
+    return {
+      syncs:
+        window.sonarLod.model.performance.snapshot().stages.sync_upload
+          ?.count ?? 0,
+      span: axis.scale.max - axis.scale.min,
+    };
+  });
+  await page.locator('canvas').hover();
+  const samples = await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas');
+    const host = document.querySelector('#chart');
+    if (canvas === null || host === null) throw new Error('Missing chart');
+    const rect = canvas.getBoundingClientRect();
+    const values: { active: boolean; syncs: number }[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      canvas.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.x + rect.width * 0.7,
+          clientY: rect.y + rect.height * 0.4,
+          deltaY: -30,
+        })
+      );
+      window.sonarLodReplace(0);
+      await new Promise(resolve => {
+        setTimeout(resolve, 60);
+      });
+      values.push({
+        active: host.hasAttribute('data-sonar-navigating'),
+        syncs:
+          window.sonarLod.model.performance.snapshot().stages.sync_upload
+            ?.count ?? 0,
+      });
+    }
+    return values;
+  });
+  expect(samples).toEqual(Array(8).fill({ active: true, syncs: before.syncs }));
+  const span = await page.evaluate(() => {
+    const axis = window.sonarLod.state.chrome?.axes[0];
+    if (axis === undefined) throw new Error('Missing axis');
+    return axis.scale.max - axis.scale.min;
+  });
+  expect(span).toBeLessThan(before.span * 0.9);
+  await expect(page.locator('#chart')).not.toHaveAttribute(
+    'data-sonar-navigating'
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.sonarLod.model.performance.snapshot().stages.sync_upload
+            ?.count ?? 0
+      )
+    )
+    .toBe(before.syncs + 1);
+  expect(await page.evaluate(() => window.sonarLod.state.errors)).toEqual([]);
+});
+
+test('keeps held pointer gestures suspended and releases activity on disposal', async ({
+  page,
+}) => {
+  await open(page);
+  await page.locator('canvas').hover();
+  await page.mouse.down();
+  await page.waitForTimeout(400);
+  await expect(page.locator('#chart')).toHaveAttribute(
+    'data-sonar-navigating',
+    ''
+  );
+  await page.mouse.up();
+  await expect(page.locator('#chart')).not.toHaveAttribute(
+    'data-sonar-navigating'
+  );
+  await page.mouse.down();
+  await page.evaluate(() => window.sonarLod.close());
+  await expect(page.locator('#chart')).not.toHaveAttribute(
+    'data-sonar-navigating'
+  );
+  await page.mouse.up();
 });

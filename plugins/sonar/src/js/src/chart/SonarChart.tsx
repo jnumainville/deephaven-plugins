@@ -37,6 +37,7 @@ export default function SonarChart({
   const [chrome, setChrome] = useState<ChartChrome>();
   const [error, setError] = useState<Error>();
   const [toolError, setToolError] = useState<Error>();
+  const [refining, setRefining] = useState(false);
   const [interaction, setInteraction] = useState<InteractionChrome>();
   const format = useMemo(
     () =>
@@ -106,6 +107,18 @@ export default function SonarChart({
   useEffect(() => {
     controller.current?.setFormatter(format);
   }, [format]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const remove = model.subscribeLod(loading => {
+      clearTimeout(timer);
+      if (loading) timer = setTimeout(() => setRefining(true), 150);
+      else setRefining(false);
+    });
+    return () => {
+      clearTimeout(timer);
+      remove();
+    };
+  }, [model]);
   return (
     <div
       ref={container}
@@ -116,6 +129,7 @@ export default function SonarChart({
       }`}
       data-testid="sonar-chart"
       aria-label="Sonar chart"
+      aria-busy={refining}
       role="region"
       tabIndex={0}
       style={
@@ -164,6 +178,16 @@ export default function SonarChart({
         monitor={model.performance}
         enabled={model.spec?.options.performance_hud === true}
       />
+      {refining && error === undefined && (
+        <div
+          className={`sonar-refining ${chromeClass('loading') ?? ''}`}
+          data-sonar-chrome
+          role="status"
+        >
+          <span className="sonar-refining-spinner" aria-hidden="true" />
+          Refining detail...
+        </div>
+      )}
       {chrome !== undefined && error === undefined && (
         <Grid
           axes={chrome.axes}

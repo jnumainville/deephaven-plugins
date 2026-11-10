@@ -481,8 +481,8 @@ Styling is opt-in: plain figures allocate no style-row buffer or map joins;
 group-only styles travel once in `keys`; row styles upload only dirty ranges.
 Scale-domain changes update uniforms rather than rewriting all rows. CSS color
 decoding is cached; SVG work is deferred until a custom symbol is requested.
-`class_name` styles the chart root; `class_names` currently supports `axes` and
-`colorbar`. Tooltip/legend classes take effect when those components arrive.
+`class_name` styles the chart root; `class_names` supports `axes`, `colorbar`,
+`legend`, `tooltip`, `toolbar` and the refinement indicator's `loading` class.
 
 ### Group styling controls
 
@@ -800,6 +800,51 @@ volume = sn.bar(ticks, "Timestamp", "Volume", by="Trace", max_raw_rows=5_000)
 lod_example = price / volume
 ```
 
+### Seeded ticking demo
+
+Run [examples/downsampling.py](./examples/downsampling.py) in the Deephaven Python
+console and open `downsampling_demo`. Unlike the small example above, this starts
+with **one million retained source rows**: four 250 Hz traces with single-sample
+positive/negative spikes, appending and removing 1,000 total rows/s in 100 ms
+clock batches. Delivery also depends on the server's update-graph cycle.
+Timestamps are simulated. The lower pane shows summed volume
+for trace 0, sharing the time axis. Each layer has a 5,000-row raw budget.
+
+Try these in order:
+
+1. **All:** view the full rolling history (about 16 minutes 40 seconds). M4
+   keeps spikes that averaging or every-Nth sampling can lose; volume is summed
+   into buckets rather than represented by an arbitrary sample.
+2. **1m**, then **10s:** inspect progressively finer buckets, including
+   sub-second widths. Hover a mark to
+   see its `lod`, `bucket_count`, extrema and endpoints with the default tooltip.
+3. **1s:** the line window contains about 1,000 original rows across all four
+   traces, allowing raw refinement within budget, including overfetch and edge
+   neighbors. The volume pane can refine sooner because it has only one trace.
+   Raw tooltips no longer contain aggregate bucket fields.
+4. Pan or zoom into an older spike to pause following; incoming data continues.
+   Resume or choose a range button to return to the live edge. **All** restores
+   the full retained history, not expired rows.
+5. Toggle traces in the legend and export a PNG at coarse and fine zooms.
+
+The source tables stay full resolution; the connection delivers selected levels.
+Navigation reprojects existing geometry immediately, then refines after quiet
+input. Engine setup and native snapshot decoding still have costs; this is not
+a guarantee of uninterrupted 60 fps. Increase `HISTORY_ROWS` cautiously;
+source memory/setup and aggregate rows per group are not bounded by the raw
+budget. Use a multiple of 100 to keep the retained clock batches aligned.
+
+Verified with the installed widget: about 3,050 coarse marks across both panes,
+refining to about 2,500 raw marks after selecting **1s**. With a 100 ms engine
+cycle, both the million-row demo and a 1,000-row variant had no long tasks,
+no snapshot installations or renderer uploads during sustained wheel input,
+and maximum animation-frame gaps of about 9.4 ms on M1 Max/Metal. The previous
+million-row path delivered about 31,600 marks and stalled for over a second.
+Counts and timings depend on viewport, hardware and source cadence; this
+focused check is not full benchmark certification.
+
+### Reduction behavior
+
 - M4 retains original first, last, minimum and maximum source records per
   `(layer, group, x bucket)`, deduplicating repeated representatives. Their row
   styling and exact integer/time coordinates survive. One nonfinite-y record per
@@ -809,14 +854,19 @@ lod_example = price / volume
   use the first representative. Integer sums stay integer and follow Core's
   long arithmetic semantics. Bucket IDs include the group, remain stable when
   their representative changes, and have an engine-side collision check.
-- Numeric widths grow by factors of four. Absolute-time widths start at 1s, 5s,
+- Numeric widths grow by factors of four. Absolute-time widths include 1, 5,
+  15, 100 and 500 nanoseconds, microseconds and milliseconds, then 1s, 5s,
   15s, 1m, 5m, 15m, 1h, 4h, 1d and 1w, then grow by four; these are fixed
   durations, not month/session-aligned intervals. Calendar-axis buckets use
   business nanoseconds. Exact widths are fixed for a connection and declared
   virtually through the coordinate type's range, so later growth can coarsen
   without rebuilding the figure.
-- The client chooses the finest bucket width giving at most two buckets per
-  horizontal pixel, or a filtered raw view when its estimated count fits.
+- The client chooses the finest bucket width targeting two representatives per
+  horizontal pixel **across all source groups in each layer**, accounting for
+  four representatives per M4 bucket and one per sum bucket. Initial delivery
+  targets roughly 1,000 representatives per layer. Gaps, overfetch and the
+  minimum one bucket per group can exceed these density targets.
+  The client chooses a filtered raw view when its estimated count fits.
   The engine checks the exact raw count, including line/area edge neighbors.
   Refreshing raw views also switch to an aggregate fallback inside the engine if
   their count grows beyond budget; they do not first deliver oversized raw data.
@@ -826,9 +876,26 @@ lod_example = price / volume
   retained derived levels. Global and bucket extrema use sharded engine
   aggregation rather than one enormous refreshing sorted multiset. Range
   refinement lazily retains one x-sorted engine view per eligible source.
-  Quantized overfetch and coalesced navigation avoid a control request per frame.
+  Quantized overfetch and a 250 ms quiet-input debounce avoid a request per
+  wheel/pan frame. Held pointer gestures remain active until released.
   Old marks stay visible until the replacement's first snapshot arrives;
-  viewport state is unchanged.
+  viewport state is unchanged. During gestures, existing GPU geometry is
+  reprojected without syncing incoming data; obsolete replies are discarded and
+  pending replacement subscriptions are cancelled. Accumulated live changes
+  sync after input settles. The canvas is slightly blurred during navigation
+  and refinement; axes remain sharp.
+  A nonblocking **Refining detail...** status appears for requests lasting over
+  150 ms, including queued navigation, and disappears after installation. Style
+  it with `class_names={"loading": "my-loading-status"}`. Group colors and
+  automatic style sequences use source-group order, not LOD row ordering or
+  viewport membership, so refinement does not reshuffle them.
+- LOD-enabled figures request 100 ms native subscription intervals by default;
+  other figures retain the 1 s default. The engine's own update cycle still
+  limits source cadence. A one-second engine cycle can replace an entire
+  one-second rolling history in one delivery; the 1,000-row check still had a
+  roughly 50 ms native stall with that cycle. Use a 100 ms engine cycle for
+  the demo's intended cadence (`-DPeriodicUpdateGraph.targetCycleDurationMillis=100`
+  when launching an embedded server).
 - Live global source summaries keep axes/follow independent of filtered delivery,
   including positive-only bounds for log axes. Bar y bounds use delivered sums.
   Hover/click on aggregate records adds `lod`, `bucket_start`, `bucket_end`,

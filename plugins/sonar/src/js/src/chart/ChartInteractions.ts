@@ -263,7 +263,7 @@ export class ChartInteractions {
     }
     const { client } = this;
     const point = this.navigation.point(client.x, client.y);
-    if (point === undefined || this.navigation.dragging) {
+    if (point === undefined || this.navigation.active) {
       this.clear();
       return;
     }
@@ -304,7 +304,13 @@ export class ChartInteractions {
         'hover_lookup',
         performance.now() - started
       );
-      if (this.closed || generation !== this.generation) return;
+      if (
+        this.closed ||
+        this.navigation.active ||
+        generation !== this.generation
+      ) {
+        return;
+      }
       const previous = this.hits[0];
       this.hits = hits;
       this.pointer = pointer;
