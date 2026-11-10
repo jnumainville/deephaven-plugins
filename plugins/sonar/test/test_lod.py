@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import jpy
 from deephaven import empty_table, input_table, dtypes as d
 from deephaven.column import long_col, double_col
+from deephaven.dherror import DHError
 from deephaven.table_factory import new_table
 
 from .test_foundation import sn, rows
@@ -19,6 +20,75 @@ from deephaven.plot.sonar._register import FigureType
 
 class LodTest(unittest.TestCase):
     """Keep source identity, group extrema and table subscriptions independent of levels."""
+
+    def test_following_coverage_moves_with_annotations(self):
+        """Deliver latest samples and labels together without a new viewport request."""
+        source = input_table({"X": d.long, "Y": d.double}, key_cols="X")
+        source.add(
+            new_table(
+                [long_col("X", list(range(100))), double_col("Y", list(range(100)))]
+            )
+        )
+        line = sn.line(source, "X", "Y", max_raw_rows=30)
+        notes = sn.annotations(
+            source.last_by().update("Label=`live`"),
+            kind="text",
+            x="X",
+            y="Y",
+            text="Label",
+        )
+        figure = line + notes
+        pyramid = LodPyramid(figure._spec, figure.tables)
+        self.addCleanup(pyramid.close)
+        for level in (0, 3):
+            with self.subTest(level=level):
+                table = pyramid.select(
+                    [
+                        {
+                            "layer": 0,
+                            "level": level,
+                            "range": ["0", "20"],
+                            "follow": True,
+                        },
+                        {"layer": 1, "level": 0},
+                    ]
+                )
+                for end in (200 + level * 100, 250 + level * 100):
+                    source.add(
+                        new_table([long_col("X", [end]), double_col("Y", [float(end)])])
+                    )
+                    delivered = rows(table)
+                    line_rows = [row for row in delivered if row["Layer"] == 0]
+                    labels = [row for row in delivered if row["Layer"] == 1]
+                    self.assertTrue(any(row["I0Lo"] == end for row in line_rows))
+                    self.assertEqual(end, labels[0]["I0Lo"])
+                    self.assertLessEqual(len(line_rows), 30)
+        with self.assertRaisesRegex(DHError, "INVALID_LOD_VIEW"):
+            pyramid.select(
+                [{"layer": 0, "level": 0, "follow": "yes"}, {"layer": 1, "level": 0}]
+            )
+
+    def test_following_raw_order_and_budget(self):
+        """Sort trailing raw lines and switch growing views to guarded engine detail."""
+        source = input_table({"X": d.double, "Y": d.double}, key_cols="X")
+        source.add(new_table([double_col("X", [9, 1, 5]), double_col("Y", [9, 1, 5])]))
+        figure = sn.line(source, "X", "Y", max_raw_rows=10)
+        pyramid = LodPyramid(figure._spec, figure.tables)
+        self.addCleanup(pyramid.close)
+        table = pyramid.select(
+            [{"layer": 0, "level": 0, "range": ["0", "20"], "follow": True}]
+        )
+        self.assertEqual([1, 5, 9], [row["F0"] for row in rows(table)])
+        source.add(
+            new_table(
+                [
+                    double_col("X", list(range(20))),
+                    double_col("Y", list(range(20))),
+                ]
+            )
+        )
+        self.assertTrue(all(row["Lod"] > 0 for row in rows(table)))
+        self.assertTrue(any(row["F0"] == 19 for row in rows(table)))
 
     def test_grouped_initial_density(self):
         """Bound initial M4 representatives across all groups rather than per group."""

@@ -1,12 +1,13 @@
 import type { ArenaChanges, MarkArena, SlotRange } from '../model/MarkArena';
 import type { KeyIndex } from '../model/KeyIndex';
 import type { Layer } from '../spec/sonar-spec';
-import type { SonarTheme } from './Backend';
+import type { Color, SonarTheme } from './Backend';
 import { BoundsIndex } from './BoundsIndex';
 import { channelReader, NULL_LONG } from './values';
 import {
   colorStops,
   paletteIndex,
+  rampColor,
   styleColor,
   styleNumber,
 } from './StyleScales';
@@ -343,5 +344,31 @@ export class StyleEncoding {
     return colorStops(
       this.layer.options.color_range ?? this.layer.options.color_scale
     );
+  }
+
+  /** Resolve one hovered row with the same group precedence and ramp as the shader. */
+  color(slot: number, group: bigint, theme: SonarTheme): Color {
+    const literal = this.group('color', group, slot);
+    const index =
+      this.groupSlots?.get(group) ?? this.keys.paletteSlot(group) ?? 0;
+    const fallback =
+      typeof literal === 'string'
+        ? styleColor(literal, theme)
+        : theme.palette[
+            this.automatic('color') ? index % theme.palette.length : 0
+          ];
+    if (this.override('color', group)) return fallback;
+    const row = this.row(slot, theme);
+    if (row[3] >= 0) return [row[0], row[1], row[2], row[3]];
+    if (row[3] !== -2) return fallback;
+    const [low, high] = this.domains.get('color') ?? [0, 1];
+    const fraction =
+      high > low
+        ? Math.max(
+            0,
+            Math.min(1, (row[4] - low) / Math.max(high - low, 0.000001))
+          )
+        : 0.5;
+    return rampColor(this.stops(), fraction, theme);
   }
 }

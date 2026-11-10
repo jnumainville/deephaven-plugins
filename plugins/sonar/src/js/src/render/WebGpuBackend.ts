@@ -243,6 +243,7 @@ export class WebGpuBackend implements Backend {
       if (
         style !== undefined &&
         (style.hasRows ||
+          style.layer.options.fill_gradient !== undefined ||
           style.layer.mark === 'text' ||
           customSymbols ||
           layer.selected !== undefined ||

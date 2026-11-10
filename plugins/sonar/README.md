@@ -290,12 +290,22 @@ cells = sn.heatmap(data, "Category", "Sym", color="Y", agg="avg")
 - Areas fill to zero or an explicit `y2` channel. Lines/areas support `linear`,
   `hv`, `vh`, `hvh`, and a Catmull-Rom `spline` with 16 pieces per source segment.
   Nulls break paths by default; `connect_gaps=True` skips null observations.
+  Areas accept `fill_gradient=["#38bdf800", "#38bdf8"]` with any number of evenly
+  spaced CSS color stops. `fill_gradient_direction="up"` (default) runs from the
+  baseline to the signal edge; `"down"` reverses it. `"right"`/`"left"` span
+  the pane horizontally. Gradient alpha multiplies the mark's existing opacity.
+  Stops are GPU storage, not extra per-row columns or subscriptions; PNG and
+  picking use the same shader. This is a layer-wide fill, not per-row gradients.
 - Histograms use `bins=20` by default, count per `by` group and include the upper
   range edge in the last bin. `range=[low, high]` stabilizes bin edges;
   otherwise finite source extrema determine a ticking range and domain changes
   rebin the data. Constant domains expand by 0.5 on each side.
   `histnorm` accepts `count`, `probability`, `percent`, `density`, or
   `probability density`; `cumulative=True` accumulates bins in x order.
+  Add `barmode="stack"` to stack groups within each bin (`relative` is equivalent
+  for nonnegative counts). The default/`overlay` keeps zero baselines.
+  Normalization is per group before stacking: `probability` sums to one per
+  group across bins, not to one per stacked bin.
   Only occupied bins are exported. Empty sources require an explicit range.
   Binning uses doubles; it is not an exact-int64 or temporal histogram.
 - Heatmaps aggregate repeated `(by, x, y)` cells with `agg="sum"` (default),
@@ -372,7 +382,9 @@ with_live_annotations = sn.line(data, "X", "Y") + live_annotations
   exact row identity and decoded values as a mark click, even with hover off.
   As elsewhere, `interactive="static"` disables click input.
 - Text is centered, supports newlines, inherits `--sn-font`, and optionally
-  overrides its pixel size with `font_size`. Browser-shaped coverage is cached
+  overrides its pixel size with `font_size`. Labels anchored inside a pane are
+  nudged inward near its edges so live-edge text remains readable rather than
+  half clipped. Browser-shaped coverage is cached
   per distinct live string/font and drawn as GPU quads. It shares the visible
   shader with picking and PNG export; no per-label DOM or extra storage binding.
   Coordinate-only ticks and navigation do not repack text. Membership, text or
@@ -556,6 +568,30 @@ Saved PR6 specs with the older full style schema remain supported.
 
 ## Hover and legend
 
+Tooltips use the hovered row's resolved color and mark/symbol shape, even when
+that layer is absent from the legend. Numeric colors sample the actual color
+ramp; live group overrides take precedence. Legends retain gradients for
+continuous encodings. Scatter/marker swatches preserve each group's actual
+symbol, including custom SVG paths, in tooltips, the legend and PNG export.
+Unified hover starts next to the pointer without requiring a zoom first.
+Combine `hover="x_unified"` with `crosshair="all"` for exact sampled-point
+markers and x/y tracking lines for every visible trace in the active pane.
+Samples are not interpolated: differing trace timestamps keep their own x
+positions. Axis labels show sampled values, with coincident labels deduplicated.
+With LOD, these are delivered representatives rather than undisclosed raw rows.
+`crosshair=True` retains pointer tracking; `False` disables the crosshair.
+Use `hover_anchor="pointer" | "data" | "pane"` and
+`hover_side="left" | "right" | "top" | "bottom"` to choose placement;
+measured tooltip dimensions keep it within the chart. Tooltips may extend beyond
+their source pane so short/narrow panes do not truncate ordinary hover details.
+Long content wraps; lists exceeding 240px scroll. Defaults are pointer anchoring
+for unified hover and data anchoring otherwise.
+
+Window buttons preserve y by default. Opt into visible-delivered-endpoint fitting
+with `x_axis=sn.axis(fit_y_on_window=True, range_buttons=[...])`.
+Explicit fixed y ranges are preserved. This fits the currently delivered detail,
+not undisclosed raw rows inside aggregate buckets.
+
 ```python
 from deephaven import empty_table, time_table
 import deephaven.plot.sonar as sn
@@ -657,8 +693,8 @@ interactive = sn.line(
   automatic ranges.
 - The icon toolbar occupies a reserved top-right lane outside the plot, with
   accessible labels and hover titles. It switches pan/box-zoom/box-select modes,
-  resets ranges, clears
-  selection, downloads PNG and enters/exits fullscreen. Shift-drag selects in
+  places clear-selection beside box-select, resets ranges, downloads PNG and
+  enters/exits fullscreen. Shift-drag selects in
   full mode without changing the active mode. Escape cancels a drag and clears
   selection. Selection tests row anchor positions inside the box, not complete
   glyph/segment intersections. Other rows retain their styles with alpha
@@ -669,7 +705,9 @@ interactive = sn.line(
   remain visible and dismissible without disabling the chart.
 - PNG captures the current-resolution marks, grid/axes and visible legend
   labels/statistics/swatches/colorbars at device-pixel resolution, respecting
-  wrapped legend lines, clipping and hidden-group opacity. Toolbars,
+  complete trace names wrapped into expanded export rows, gradient/mark-shaped
+  swatches, clipping and hidden-group opacity. Plot dimensions are preserved.
+  Toolbars,
   tooltips and scrollbars are omitted. It is not a screenshot of arbitrary
   host CSS: shadows, complex custom backgrounds and offscreen legend rows
   are not reproduced.
@@ -884,8 +922,11 @@ focused check is not full benchmark certification.
   pending replacement subscriptions are cancelled. Accumulated live changes
   sync after input settles. The canvas is slightly blurred during navigation
   and refinement; axes remain sharp.
-  A nonblocking **Refining detail...** status appears for requests lasting over
-  150 ms, including queued navigation, and disappears after installation. Style
+  Startup waits for viewport-sized detail instead of showing the conservative
+  initial downsample. A small corner spinner indicates initial loading and
+  requests lasting over 150 ms, including queued navigation; subsequent updates
+  preserve the previous geometry. Same-resolution coverage refreshes use the
+  same spinner, not a misleading refinement label. Style
   it with `class_names={"loading": "my-loading-status"}`. Group colors and
   automatic style sequences use source-group order, not LOD row ordering or
   viewport membership, so refinement does not reshuffle them.
@@ -896,8 +937,12 @@ focused check is not full benchmark certification.
   roughly 50 ms native stall with that cycle. Use a 100 ms engine cycle for
   the demo's intended cadence (`-DPeriodicUpdateGraph.targetCycleDurationMillis=100`
   when launching an embedded server).
-- Live global source summaries keep axes/follow independent of filtered delivery,
-  including positive-only bounds for log axes. Bar y bounds use delivered sums.
+- Live global source summaries size automatic axes and request following coverage,
+  including positive-only bounds for log axes. Following ticks stop at delivered
+  geometry, rather than exposing a gap when source metadata arrives first.
+  Bar y bounds use delivered sums.
+  Following windows move inside the engine, keeping latest data and live
+  annotations in the same marks update without periodic coverage swaps.
   Hover/click on aggregate records adds `lod`, `bucket_start`, `bucket_end`,
   `bucket_count`, `bucket_min`, `bucket_max`, `bucket_first`, and `bucket_last`.
   Calendar bucket endpoints are reported in wall-clock time; the endpoints bound
@@ -910,6 +955,12 @@ explicitly. `levels=`/`timeframes=` do not configure generated widths yet.
 LOD improves delivered row counts; it does not eliminate engine aggregation,
 native JS API decoding or snapshot-swap costs. Use the actual installed-widget
 benchmark rather than treating small renderer tests as performance certification.
+`max_raw_rows` is a per-layer raw-detail threshold, not a global memory cap.
+Aggregate rows still scale with groups, gap representatives and overfetch;
+even one bucket per group can be large. There is no arbitrary trace-count
+rendering blocker. Unsupported reducers, request timeouts and GPU/resource
+failures report errors rather than silently producing an empty chart.
+Timezone formatting follows the Deephaven host timezone setting.
 
 ## Transport v1
 
@@ -1013,9 +1064,12 @@ Disconnects are terminal with an explicit reopen instruction; automatic
 reconnection is not implemented. Interaction `EVENT` messages are accepted;
 legend callbacks use bounded `EVENT_RESULT` acknowledgements with no references.
 Live spec patches are explicitly rejected. Navigation sends one compound
-`LOD_VIEW` message: `{type, request, layers: [{layer, level, range?}]}`.
+`LOD_VIEW` message: `{type, request, layers: [{layer, level, range?, follow?}]}`.
 Ranges contain two exact scalar strings in internal coordinates (business time
-on calendar axes). `LOD_MARKS` echoes the request and carries one replacement
+on calendar axes). With `follow: true`, their difference defines a trailing
+coverage span anchored to the live engine maximum, not fixed coordinates.
+The same raw-row budget guard applies; source filtering/aggregation still costs
+engine work. `LOD_MARKS` echoes the request and carries one replacement
 marks reference; validation failures return `LOD_ERROR` with a message and no
 references. These control messages do not reconstruct the figure or add a
 subscription per group/level.

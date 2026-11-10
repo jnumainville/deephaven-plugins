@@ -15,11 +15,12 @@ async function open(
   page: Page,
   shared = false,
   saved?: ViewState,
-  ranges: 'all' | 'window' | 'none' = 'all'
+  ranges: 'all' | 'window' | 'none' = 'all',
+  fitY = false
 ): Promise<void> {
   await page.goto('/renderer-tests/');
   await page.evaluate(
-    async ({ two, state, rangeButtons }) => {
+    async ({ two, state, rangeButtons, fit }) => {
       const { SceneModel: Model } = (await import(
         '/renderer-tests/entry.ts' as string
       )) as {
@@ -34,6 +35,7 @@ async function open(
         .spec;
       const options = {
         follow: true,
+        fit_y_on_window: fit,
         window: 'PT20S',
         window_span: '20000000000',
         ...(rangeButtons === 'none'
@@ -100,13 +102,43 @@ async function open(
         state
       );
     },
-    { two: shared, state: saved, rangeButtons: ranges }
+    { two: shared, state: saved, rangeButtons: ranges, fit: fitY }
   );
   await expect(page.getByTestId('toolbar-follow')).toBeVisible();
   await page.evaluate(() =>
     window.sonarStreaming.controller.png().then(() => undefined)
   );
 }
+
+test('range selection preserves y by default and optionally fits visible endpoints', async ({
+  page,
+}) => {
+  for (const fit of [false, true]) {
+    await open(page, false, undefined, 'all', fit);
+    const before = await page.evaluate(
+      () =>
+        window.sonarStreaming.state.chrome?.axes.find(a => a.dimension === 'y')
+          ?.scale
+    );
+    await page
+      .getByTestId('toolbar-range')
+      .filter({ hasText: /^10s$/ })
+      .click();
+    await page.evaluate(() =>
+      window.sonarStreaming.controller.png().then(() => undefined)
+    );
+    const after = await page.evaluate(
+      () =>
+        window.sonarStreaming.state.chrome?.axes.find(a => a.dimension === 'y')
+          ?.scale
+    );
+    if (fit) {
+      expect(after).not.toEqual(before);
+      expect(after!.max - after!.min).toBeLessThan(before!.max - before!.min);
+    } else expect(after).toEqual(before);
+    await page.evaluate(() => window.sonarStreaming.close());
+  }
+});
 
 /** Read actual displayed exact endpoints, independent of rounded tick labels. */
 async function range(page: Page): Promise<string[]> {

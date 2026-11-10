@@ -3,8 +3,8 @@ import type { SonarModel } from '../model/SonarModel';
 import type { ChartAxis, SonarRenderer } from '../render/SonarRenderer';
 import { Selection } from '../render/Selection';
 import { StyleEncoding } from '../render/StyleEncoding';
-import { channelReader } from '../render/values';
-import { navigateScale, scaleValue } from '../render/AxisScale';
+import { channelReader, NULL_LONG } from '../render/values';
+import { makeScale, navigateScale, scaleValue } from '../render/AxisScale';
 import { wallValue } from '../render/CalendarScale';
 import { positionChannels } from '../render/MarkChannels';
 import { normalized } from './HitValues';
@@ -170,7 +170,8 @@ export class ChartViewControls {
 
   /** Toggle only viewport following, never source updates or client subscriptions. */
   follow(id: string, span?: string): void {
-    const axis = this.renderer()?.axes.get(id);
+    const renderer = this.renderer();
+    const axis = renderer?.axes.get(id);
     if (axis === undefined || !streamingEnabled(axis)) {
       throw new Error('INVALID_AXIS: unknown streaming axis');
     }
@@ -179,11 +180,86 @@ export class ChartViewControls {
         axis.automatic.type === 'time' || span === 'all' ? span : Number(span);
       const parsed = windowSpan(value);
       resumeAxis(axis, parsed);
+      if (
+        axis.dimension === 'x' &&
+        axis.definition.options.fit_y_on_window === true
+      ) {
+        this.fitDependentY(id);
+      }
     } else if (axis.following === true && axis.manual === undefined) {
       pauseAxis(axis);
     } else resumeAxis(axis);
     this.invalidate();
     this.changed();
+  }
+
+  /** Fit visible y endpoints after an explicitly opted-in x-window selection. */
+  private fitDependentY(id: string): void {
+    const renderer = this.renderer();
+    const { arena } = this.model;
+    if (renderer === undefined || arena === undefined) return;
+    const xAxis = renderer.axes.get(id);
+    const extents = new Map<
+      ReturnType<SonarRenderer['layerAxis']>,
+      [number | bigint, number | bigint]
+    >();
+    for (const group of renderer.groups.values()) {
+      if (renderer.hidden.has(group.id)) continue;
+      const layer = renderer.layers.get(group.layer);
+      if (
+        layer === undefined ||
+        layer.options.annotation === true ||
+        renderer.layerAxis(layer.id, 'x') !== xAxis
+      ) {
+        continue;
+      }
+      const { x } = positionChannels(layer);
+      const yAxis = renderer.layerAxis(layer.id, 'y');
+      if (
+        x === undefined ||
+        yAxis.definition.options.range !== undefined ||
+        yAxis.automatic.type === 'category'
+      ) {
+        continue;
+      }
+      const readX = channelReader(arena, x);
+      for (const { layer: owner, channel } of yAxis.layers) {
+        if (owner !== layer.id) continue;
+        const readY = channelReader(arena, channel);
+        for (const slot of group.slots) {
+          const px = normalized(readX(slot), renderer.layerAxis(layer.id, 'x'));
+          const value = readY(slot);
+          if (
+            px < 0 ||
+            px > 1 ||
+            !Number.isFinite(px) ||
+            !Number.isFinite(Number(value)) ||
+            value === NULL_LONG ||
+            (yAxis.automatic.type === 'log' && value <= 0)
+          ) {
+            continue;
+          }
+          const extent = extents.get(yAxis);
+          extents.set(
+            yAxis,
+            extent === undefined
+              ? [value, value]
+              : [
+                  value < extent[0] ? value : extent[0],
+                  value > extent[1] ? value : extent[1],
+                ]
+          );
+        }
+      }
+    }
+    for (const [axis, extent] of extents) {
+      axis.manual = makeScale(
+        axis.definition,
+        axis.channel,
+        extent,
+        axis.calendar
+      );
+    }
   }
 
   /** Emit one plot double-click callback per participating layer. */

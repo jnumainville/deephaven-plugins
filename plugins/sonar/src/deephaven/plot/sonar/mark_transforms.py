@@ -96,7 +96,7 @@ def validate_mark(
         "spline",
     ):
         raise SonarError("INVALID_OPTION", "Unknown line_shape")
-    if kind == "bar" and options.get("barmode", "group") not in (
+    if kind in ("bar", "histogram") and options.get("barmode", "group") not in (
         "group",
         "overlay",
         "stack",
@@ -113,6 +113,31 @@ def validate_mark(
         validate_heatmap(channels, options)
     if kind == "text":
         validate_text(channels, options)
+    validate_gradient(kind, options)
+
+
+def validate_gradient(kind: str, options: Mapping[str, Json]) -> None:
+    """Validate opt-in layer-wide area fills before GPU resource creation."""
+    if "fill_gradient" not in options and "fill_gradient_direction" not in options:
+        return
+    stops = options.get("fill_gradient")
+    if (
+        kind != "area"
+        or not isinstance(stops, list)
+        or len(stops) < 2
+        or any(not isinstance(stop, str) or not stop.strip() for stop in stops)
+    ):
+        raise SonarError(
+            "INVALID_STYLE",
+            "fill_gradient requires an area and at least two CSS colors",
+        )
+    if options.get("fill_gradient_direction", "up") not in (
+        "up",
+        "down",
+        "left",
+        "right",
+    ):
+        raise SonarError("INVALID_STYLE", "Unknown fill_gradient_direction")
 
 
 def validate_text(channels: Mapping[str, Channel], options: Mapping[str, Json]) -> None:
@@ -235,6 +260,15 @@ def histogram(source: Source, layer: Layer) -> Table:
             cast(str, norm),
         )
     )
+    if layer.options.get("barmode") in ("stack", "relative"):
+        y = layer.channels["y"].column
+        baseline = layer.channels["y2"].column
+        table = (
+            table.sort([bucket, *source.by])
+            .update_view(f.stack_columns(y, prefix)[:1])
+            .update_by(cum_sum(y), by=[bucket])
+            .update_view(f.stack_baseline(y, baseline, prefix))
+        )
     return cast(Table, table)
 
 

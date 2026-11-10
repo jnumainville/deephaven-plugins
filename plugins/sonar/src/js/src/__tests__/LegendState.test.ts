@@ -70,9 +70,48 @@ it.each([
       hit,
       (_axis, raw) => String(raw)
     );
+
     expect(item.stats).toEqual(expected);
     expect(hit).toHaveBeenCalledWith(0);
     expect(index.group(0, BigInt(7))?.stats.last).toBe('9');
     renderer.dispose();
   }
 );
+
+it('uses the rendered numeric ramp, but lets a live group-color override replace it', () => {
+  const value = spec();
+  const layer = value.layers[0];
+  layer.channels.color = layer.channels.y;
+  layer.options.color_scale = ['red', 'blue'];
+  const arena = new MarkArena(value);
+  const index = new KeyIndex();
+  const batch = keys([{ id: BigInt(7) }]);
+  index.apply({ type: 'snapshot', rows: batch });
+  arena.apply({ type: 'snapshot', rows: marks([{ id: BigInt(1), y: 9 }]) });
+  const renderer = new SonarRenderer(value, arena, index, {
+    sync: jest.fn(),
+    draw: jest.fn(),
+    dispose: jest.fn(),
+  });
+  renderer.sync();
+  const read = () =>
+    legendState(
+      renderer,
+      index,
+      value,
+      theme,
+      () => undefined,
+      (_axis, raw) => String(raw)
+    )[0];
+  expect(read().background).toBe('linear-gradient(to right, red,blue)');
+  index.apply({
+    type: 'snapshot',
+    rows: {
+      ...batch,
+      columns: new Map([...batch.columns, ['Style_color', ['green']]]),
+    },
+  });
+  expect(read().background).toBeUndefined();
+  expect(read().color).toBe('rgba(0,128,0,1)');
+  renderer.dispose();
+});

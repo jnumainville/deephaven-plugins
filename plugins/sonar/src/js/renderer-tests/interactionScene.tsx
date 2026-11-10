@@ -148,9 +148,11 @@ export function interactionScene(
         <HoverOverlay
           chrome={chrome}
           state={interaction}
-          crosshair
+          crosshair={model.spec.options.crosshair === 'all' ? 'all' : true}
           tooltip
           unified={model.spec.options.hover === 'x_unified'}
+          anchor={model.spec.options.hover_anchor}
+          side={model.spec.options.hover_side}
           className="custom-tooltip"
           template={
             typeof model.spec.options.hover_template === 'string'

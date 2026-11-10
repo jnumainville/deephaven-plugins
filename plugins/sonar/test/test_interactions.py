@@ -14,6 +14,30 @@ from .test_foundation import rows, sn
 class InteractionTest(unittest.TestCase):
     """Cover optional two-table hover/legend features using the real engine."""
 
+    def test_hover_placement(self):
+        """Carry validated placement into figure options rather than column mappings."""
+        source = empty_table(1).update(["X=1.0", "Y=2.0", "pointer=`x`"])
+        figure = sn.line(source, "X", "Y", hover_anchor="pointer", hover_side="left")
+        self.assertEqual("pointer", figure.spec["options"]["hover_anchor"])
+        self.assertEqual("left", figure.spec["options"]["hover_side"])
+        for name in ("hover_anchor", "hover_side"):
+            with self.assertRaisesRegex(ValueError, "INVALID_OPTION"):
+                sn.line(source, "X", "Y", **{name: "bogus"})
+
+    def test_all_point_crosshair(self):
+        """Expose exact trace tracking without treating the mode as a source column."""
+        source = empty_table(3).update(["X=ii", "Y=(double)ii", "all=`not a mode`"])
+        figure = sn.area(source, "X", "Y", hover="x_unified", crosshair="all")
+        self.assertEqual("all", figure.spec["options"]["crosshair"])
+        self.assertNotIn("crosshair", figure.spec["layers"][0]["channels"])
+        self.assertEqual({"marks", "keys"}, set(figure.tables))
+        for value in (1, 0, None, "yes"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "INVALID_OPTION"),
+            ):
+                sn.line(source, "X", "Y", crosshair=value)
+
     def test_hover_columns_and_live_stats(self):
         """Keep extra strings dictionary encoded and statistics live per original group."""
         source = input_table(

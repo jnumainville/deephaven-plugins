@@ -125,6 +125,59 @@ it('keys-only group recoloring overrides rows without coordinate or style repack
   );
   expect([...floats.slice(20, 24)]).toEqual([0, 0, 1, 1]);
   expect(integers[75] & 1).toBe(1);
+  expect(encoding.color(0, BigInt(7), theme)).toEqual([0, 0, 1, 1]);
+});
+
+it('resolves hovered row colors at ramp endpoints, intermediate stops and constant domains', () => {
+  const { encoding } = styled();
+  const id = BigInt(7);
+  expect(encoding.color(0, id, theme)).toEqual([1, 0, 0, 1]);
+  expect(encoding.color(1, id, theme)).toEqual([0, 0, 1, 1]);
+  encoding.domains.set('color', [0, 2]);
+  expect(encoding.color(0, id, theme)).toEqual([0.5, 0, 0.5, 1]);
+  encoding.domains.set('color', [1, 1]);
+  expect(encoding.color(0, id, theme)).toEqual([0.5, 0, 0.5, 1]);
+});
+
+it('stores area gradient stops without allocating per-row GPU styles', () => {
+  const { layer, arena, dictionary } = styled();
+  const encoding = new StyleEncoding(
+    {
+      ...layer,
+      mark: 'area',
+      channels: { x: layer.channels.x, y: layer.channels.y },
+      options: { fill_gradient: ['#ff000000', 'blue', 'red'] },
+    },
+    arena,
+    dictionary
+  );
+  expect(encoding.hasRows).toBe(false);
+  const writeBuffer = jest.fn();
+  const device: Partial<GPUDevice> = {
+    createBuffer: jest.fn(
+      () => ({ destroy: jest.fn() }) as Partial<GPUBuffer> as GPUBuffer
+    ),
+    queue: { writeBuffer } as Partial<GPUQueue> as GPUQueue,
+    limits: {
+      maxBufferSize: 1_000_000,
+      maxStorageBufferBindingSize: 1_000_000,
+    } as GPUSupportedLimits,
+  };
+  const gpu = new GpuStyles(device as GPUDevice);
+  gpu.sync(encoding, theme, []);
+  expect(gpu.rampOffset).toBe(0);
+  expect(gpu.textOffset - gpu.gradientOffset).toBe(3);
+  expect(gpu.bytes).toBe((encoding.stops().length + 3) * 32);
+  const gradient = writeBuffer.mock.calls.find(
+    call => call[1] === gpu.gradientOffset * 32
+  );
+  expect([...gradient![2]]).toEqual([
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0,
+  ]);
+  writeBuffer.mockClear();
+  gpu.sync(encoding, theme, []);
+  expect(writeBuffer).not.toHaveBeenCalled();
+  gpu.dispose();
 });
 
 it('uses assigned consecutive palette slots rather than hash modulo for group uniforms', () => {

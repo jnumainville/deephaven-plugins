@@ -101,6 +101,14 @@ export class SonarModel {
     return this.lod.subscribe(listener);
   }
 
+  /** Keep conservative startup geometry hidden until measured viewport detail arrives. */
+  get lodReady(): boolean {
+    return (
+      this.lod.ready ||
+      this.spec?.layers.every(layer => layer.options.lod === undefined) === true
+    );
+  }
+
   /** Keep expensive replacement snapshots out of active wheel and pointer gestures. */
   setLodNavigating(active: boolean): void {
     this.lod.setNavigating(active);

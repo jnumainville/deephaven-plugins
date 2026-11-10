@@ -25,7 +25,7 @@ struct Frame {
   colorDomain: vec2<f32>, pixelRatio: f32, symbolOffset: u32,
   sizeScale: vec4<f32>, opacityScale: vec4<f32>,
   opacity: f32, dashOn: f32, dashOff: f32, styleOverrides: u32,
-  textOffset: u32, textReserved0: u32, textReserved1: u32, textReserved2: u32,
+  textOffset: u32, gradientOffset: u32, gradientCount: u32, gradientDirection: u32,
 }
 struct RowStyle { color: vec4<f32>, values: vec4<f32> }
 @group(0) @binding(0) var<storage, read> xs: array<vec2<u32>>;
@@ -46,6 +46,7 @@ struct Vertex {
   @location(3) @interpolate(flat) solid: u32,
   @location(4) @interpolate(flat) color: vec4<f32>,
   @location(5) @interpolate(flat) slot: u32,
+  @location(6) gradient: vec4<f32>,
 }
 ${STYLE_SHADER}
 
@@ -191,6 +192,10 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
     valid = valid && label.color.x > 0.0 && label.color.y > 0.0;
     output.local = (corner + vec2<f32>(1)) * 0.5;
     let extent = label.color.xy * frame.pixelRatio;
+    if all(start >= vec2<f32>(0)) && all(start <= frame.viewport) {
+      let inset = min(extent * 0.5, frame.viewport * 0.5);
+      start = clamp(start, inset, frame.viewport - inset);
+    }
     let pixel = start + corner * extent * 0.5;
     output.position = vec4<f32>(pixel / frame.viewport * vec2<f32>(2, -2) +
       vec2<f32>(-1, 1), 0, 1);
@@ -214,6 +219,8 @@ fn pathPoint(a: vec2<f32>, b: vec2<f32>, index: u32, piece: u32) -> vec2<f32> {
         select(1.0, -1.0, b.x < a.x), 0.0, 1.0);
       let base = mix(baselineA, baselineB, fraction);
       let pixel = vec2<f32>(top.x, select(top.y, base, corner.y > 0.0));
+      // Interpolate bounds, not the fraction, to avoid diagonal seams across area quads.
+      output.gradient = vec4<f32>(top.x / frame.viewport.x, pixel.y, top.y, base);
       output.position = vec4<f32>(pixel / frame.viewport * vec2<f32>(2, -2) +
         vec2<f32>(-1, 1), 0, 1);
       output.valid = select(0u, 1u, valid);
@@ -344,6 +351,22 @@ fn shade(input: Vertex) -> vec4<f32> {
     return vec4<f32>(input.color.rgb * alpha, alpha);
   }
   if input.solid != 0u {
+    if frame.kind == 3u && frame.gradientCount > 1u {
+      let span = input.gradient.z - input.gradient.w;
+      var t = 0.5;
+      if abs(span) > 0.000001 {
+        t = clamp((input.gradient.y - input.gradient.w) / span, 0.0, 1.0);
+      }
+      if frame.gradientDirection == 1u { t = 1.0 - t; }
+      if frame.gradientDirection == 2u { t = 1.0 - input.gradient.x; }
+      if frame.gradientDirection == 3u { t = input.gradient.x; }
+      let position = clamp(t, 0.0, 1.0) * f32(frame.gradientCount - 1u);
+      let index = min(u32(position), frame.gradientCount - 2u);
+      let color = mix(rowStyles[frame.gradientOffset + index].color,
+        rowStyles[frame.gradientOffset + index + 1u].color, position - f32(index));
+      let alpha = color.a * input.color.a;
+      return vec4<f32>(color.rgb * alpha, alpha);
+    }
     return vec4<f32>(input.color.rgb * input.color.a, input.color.a);
   }
   var distance: f32;

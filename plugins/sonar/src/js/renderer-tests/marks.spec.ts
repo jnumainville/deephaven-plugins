@@ -155,6 +155,74 @@ for (const mark of [
   });
 }
 
+for (const direction of ['up', 'down', 'left', 'right']) {
+  test(`area gradient paints custom stops in the ${direction} direction`, async ({
+    page,
+  }, testInfo) => {
+    await page.goto('/renderer-tests/');
+    const pixels = await page.evaluate(async direction => {
+      const { markScene: create } = (await import(
+        '/renderer-tests/markScene.ts' as string
+      )) as { markScene: typeof markScene };
+      const scene = await create('area', 'linear', false, false, false, {
+        fill_gradient: ['red', 'blue'],
+        fill_gradient_direction: direction,
+      });
+      window.sonarMark = scene;
+      const image = new Image();
+      image.src = scene.canvas.toDataURL();
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const viewport = scene.renderer.viewport(800, 500);
+      /** Sample inside the area using exact data coordinates on fixed axes. */
+      const pixel = (x: number, y: number): number[] => [
+        ...context.getImageData(
+          Math.round(viewport.x + (x / 4) * viewport.width),
+          Math.round(viewport.y + (1 - y / 6) * viewport.height),
+          1,
+          1
+        ).data,
+      ];
+      return {
+        low: pixel(2, 0.6),
+        high: pixel(2, 2.4),
+        left: pixel(1.25, 0.5),
+        right: pixel(2.75, 0.5),
+        midpointLeft: pixel(1.25, 0.75),
+        midpointRight: pixel(2.75, 1.125),
+      };
+    }, direction);
+    if (direction === 'up' || direction === 'down') {
+      const [red, blue] =
+        direction === 'up'
+          ? [pixels.low, pixels.high]
+          : [pixels.high, pixels.low];
+      expect(red[0]).toBeGreaterThan(red[2] + 100);
+      expect(blue[2]).toBeGreaterThan(blue[0] + 100);
+      for (const middle of [pixels.midpointLeft, pixels.midpointRight]) {
+        expect(Math.abs(middle[0] - middle[2])).toBeLessThan(8);
+      }
+    } else {
+      const [red, blue] =
+        direction === 'right'
+          ? [pixels.left, pixels.right]
+          : [pixels.right, pixels.left];
+      expect(red[0]).toBeGreaterThan(red[2] + 60);
+      expect(blue[2]).toBeGreaterThan(blue[0] + 60);
+    }
+    await page.screenshot({
+      path: testInfo.outputPath(`area-${direction}.png`),
+    });
+    await page.evaluate(() => window.sonarMark.tick());
+    expect(await page.evaluate(() => window.sonarMark.errors)).toEqual([]);
+    await page.evaluate(() => window.sonarMark.renderer.dispose());
+  });
+}
+
 for (const mark of ['bar', 'area', 'histogram']) {
   test(`clips ${mark} zero baselines to the floor on logarithmic axes`, async ({
     page,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LegendItem } from './ChartInteractions';
 import useLegendSizing from './useLegendSizing';
+import { swatchSymbol } from './swatchSymbol';
 
 /** Measured-cell windowing keeps a 500+ trace dictionary off the DOM hot path. */
 export default function Legend({
@@ -221,7 +222,17 @@ export default function Legend({
               >
                 <span
                   className="sonar-legend-swatch"
-                  style={{ backgroundColor: item.color }}
+                  data-mark={item.swatch}
+                  data-symbol={item.symbol}
+                  style={{
+                    backgroundColor: item.color,
+                    backgroundImage: item.background,
+                    maskImage:
+                      item.symbol === undefined
+                        ? undefined
+                        : swatchSymbol(item.symbol).mask,
+                    borderRadius: item.symbol === undefined ? undefined : 0,
+                  }}
                 />
                 <span className="sonar-legend-label">
                   <span className="sonar-legend-label-line">

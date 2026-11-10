@@ -67,6 +67,10 @@ def streaming_axis(axis: Axis, dtype: str = "") -> Axis:
         else axis.type == "time"
     )
     options.pop("window_span", None)
+    if "fit_y_on_window" in options and not isinstance(
+        options["fit_y_on_window"], bool
+    ):
+        raise SonarError("INVALID_AXIS", "fit_y_on_window must be a boolean")
     options.pop("range_spans", None)
     if options.get("window") is not None:
         options["window_span"] = _span(options["window"], temporal, dtype)

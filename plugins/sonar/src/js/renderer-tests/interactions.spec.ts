@@ -158,7 +158,7 @@ test('right legend and last labels remain separated after font and viewport resi
       .toBe(true);
     await expect(page.getByTestId('sonar-legend-item').first()).toHaveCSS(
       'height',
-      '38px'
+      '54px'
     );
     expect(
       await page.evaluate(() => window.sonarInteractions.state.errors)
@@ -314,6 +314,10 @@ test('x unified hover lists visible traces, survives ticks and legend toggle/iso
   await page.mouse.move(point[0], point[1]);
   await expect(page.getByTestId('sonar-tooltip-trace')).toHaveCount(2);
   await expect(page.getByRole('tooltip')).toHaveClass(/custom-tooltip/);
+  await expect(page.locator('.sonar-tooltip-swatch')).toHaveCount(2);
+  const box = await page.getByRole('tooltip').boundingBox();
+  expect(box).not.toBeNull();
+  expect(Math.abs(box!.y - point[1])).toBeLessThan(box!.height + 20);
   const before = await page.getByRole('tooltip').innerText();
   await page.evaluate(() => window.sonarInteractions.model.tick(100, 0.25));
   await expect
@@ -331,6 +335,412 @@ test('x unified hover lists visible traces, survives ticks and legend toggle/iso
     'false'
   );
   await expect(page.locator('#chart')).not.toHaveAttribute('data-error');
+  await page.evaluate(() => window.sonarInteractions.close());
+});
+
+test('all crosshairs track exact unified samples and drop hidden traces', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/renderer-tests/');
+  await page.evaluate(async () => {
+    const { SceneModel } = (await import(
+      '/renderer-tests/entry.ts' as string
+    )) as typeof Entry;
+    const { interactionScene } = (await import(
+      '/renderer-tests/interactionScene.tsx' as string
+    )) as typeof InteractionScene;
+    const options: Entry.SceneOptions = {
+      rows: 100,
+      groups: 2,
+      chart: {
+        legend: 'right',
+        hover: 'x_unified',
+        crosshair: 'all',
+        fill_gradient: ['#38bdf800', '#38bdf8'],
+      },
+    };
+    const spec = new SceneModel({ rows: 100 }).spec;
+    spec.options = { ...spec.options, ...options.chart };
+    spec.layers[0].mark = 'area';
+    spec.layers[0].options = { ...spec.layers[0].options, ...options.chart };
+    spec.layers[0].channels.y2 = {
+      column: 'Base',
+      slot: 'F2',
+      type: 'f64',
+      dtype: 'double',
+    };
+    const scene = interactionScene({ ...options, spec });
+    const columns = new Map(
+      [...scene.model.arena.columns].map(([name, data]) => [
+        name,
+        data.slice(0, 100),
+      ])
+    );
+    columns.set('F2', new Float64Array(100));
+    columns.set(
+      'I0Lo',
+      Int32Array.from(
+        { length: 100 },
+        (_, i) => (i % 50) * 2 + Math.floor(i / 50)
+      )
+    );
+    scene.model.replace({
+      rowKeys: Float64Array.from({ length: 100 }, (_, i) => i),
+      columns,
+    });
+    window.sonarInteractions = scene;
+  });
+  await expect(page.getByTestId('sonar-legend-item')).toHaveCount(2);
+  await settled(page);
+  const point = await page.evaluate(() => window.sonarInteractions.point(20));
+  await page.mouse.move(point[0] + 2, point[1] + 10);
+  const markers = page.getByTestId('sonar-tracking-point');
+  await expect(markers).toHaveCount(2);
+  expect(
+    await markers
+      .locator('circle')
+      .evaluateAll(
+        elements =>
+          new Set(elements.map(element => element.getAttribute('cx'))).size
+      )
+  ).toBe(2);
+  /** Compare exact marker/line positions against decoded hits after live updates. */
+  const verify = async (): Promise<void> => {
+    const result = await page.evaluate(() => {
+      const { state } = window.sonarInteractions;
+      const hits = state.interaction!.hits;
+      const viewport = state.chrome!.viewport;
+      return [
+        ...document.querySelectorAll('[data-testid="sonar-tracking-point"]'),
+      ].map((node, i) => {
+        const marker = node.querySelector('circle')!;
+        const lines = node.querySelectorAll('line');
+        const x = viewport.x + hits[i].x * viewport.width;
+        const y = viewport.y + (1 - hits[i].y) * viewport.height;
+        return {
+          marker:
+            Math.abs(Number(marker.getAttribute('cx')) - x) < 0.001 &&
+            Math.abs(Number(marker.getAttribute('cy')) - y) < 0.001,
+          lines:
+            Number(lines[0].getAttribute('x1')) === x &&
+            Number(lines[1].getAttribute('y1')) === y,
+          color:
+            getComputedStyle(marker).fill ===
+            getComputedStyle(
+              document.querySelectorAll('.sonar-tooltip-swatch')[i]
+            ).backgroundColor,
+        };
+      });
+    });
+    expect(
+      result.every(value => value.marker && value.lines && value.color)
+    ).toBe(true);
+  };
+  await verify();
+  const before = await page.getByRole('tooltip').innerText();
+  await page.evaluate(() => window.sonarInteractions.model.tick(100, 0.5));
+  await expect
+    .poll(() => page.getByRole('tooltip').innerText())
+    .not.toBe(before);
+  await verify();
+  await page.screenshot({
+    path: testInfo.outputPath('all-trace-crosshairs.png'),
+  });
+  await page.getByTestId('sonar-legend-item').first().click();
+  await expect(page.getByTestId('sonar-legend-item').first()).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
+  await page.mouse.move(point[0] + 3, point[1] + 10);
+  await expect(markers).toHaveCount(1);
+  expect(
+    await page.evaluate(() => window.sonarInteractions.state.errors)
+  ).toEqual([]);
+  await page.evaluate(() => window.sonarInteractions.close());
+});
+
+test('explicit pointer hover placement is measured correctly before any zoom', async ({
+  page,
+}, testInfo) => {
+  await openScene(page, {
+    rows: 100,
+    groups: 2,
+    chart: { hover: 'x_unified', hover_anchor: 'pointer', hover_side: 'left' },
+  });
+
+  const point = await page.evaluate(() => window.sonarInteractions.point(70));
+  await page.mouse.move(...point);
+  await expect(page.getByRole('tooltip')).toBeVisible();
+  const box = await page.getByRole('tooltip').boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(point[0]);
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  await page.screenshot({ path: testInfo.outputPath('hover-polish.png') });
+  await page.evaluate(() => window.sonarInteractions.close());
+});
+
+test('short panes allow complete hover details within the chart, including long values', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/renderer-tests/');
+  await page.evaluate(async () => {
+    const { SceneModel } = (await import(
+      '/renderer-tests/entry.ts' as string
+    )) as typeof Entry;
+    const { interactionScene } = (await import(
+      '/renderer-tests/interactionScene.tsx' as string
+    )) as typeof InteractionScene;
+    const base = new SceneModel({ point: true }).spec;
+    const options = {
+      ...base.options,
+      legend: false,
+      hover: 'x',
+      hover_template:
+        '%{label}\nx: %{x}\ny: %{y}\nDetail: ' + 'LongUnbrokenValue'.repeat(4),
+    };
+    const spec = {
+      ...base,
+      options,
+      layout: {
+        ...base.layout,
+        kind: 'vstack' as const,
+        pane: null,
+        weights: [3, 1, 2],
+        children: [0, 1, 2].map(id => ({
+          ...base.layout,
+          pane: `p${id}`,
+        })),
+      },
+      panes: [0, 1, 2].map(id => ({
+        ...base.panes[0],
+        id: `p${id}`,
+        layers: [id],
+      })),
+      layers: [0, 1, 2].map(id => ({
+        ...base.layers[0],
+        id,
+        options,
+      })),
+    };
+    window.sonarInteractions = interactionScene({
+      spec,
+      rows: 90,
+      groups: 1,
+      point: true,
+    });
+    document.querySelector<HTMLElement>('#chart')!.style.fontSize = '18px';
+  });
+  await expect(page.locator('#chart')).toHaveAttribute('data-ready', 'true');
+  for (const slot of [46, 74]) {
+    const point = await page.evaluate(
+      index => window.sonarInteractions.point(index),
+      slot
+    );
+    await page.mouse.move(...point);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.sonarInteractions.state.interaction?.hits[0]?.pane
+        )
+      )
+      .toBe(`p${slot % 3}`);
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveAttribute('data-scrollable', 'false');
+    const measured = await tooltip.evaluate(element => {
+      const { state } = window.sonarInteractions;
+      const pane = state.interaction!.hits[0].pane;
+      const viewport = state.chrome!.axes.find(axis => axis.pane === pane)!
+        .viewport!;
+      const host = document.querySelector('#chart')!.getBoundingClientRect();
+      const bounds = element.getBoundingClientRect();
+      return {
+        paneHeight: viewport.height,
+        height: bounds.height,
+        inside:
+          bounds.left >= host.left &&
+          bounds.top >= host.top &&
+          bounds.right <= host.right &&
+          bounds.bottom <= host.bottom,
+        clippedX: element.scrollWidth > element.clientWidth,
+        clippedY: element.scrollHeight > element.clientHeight,
+      };
+    });
+    expect(measured.inside).toBe(true);
+    expect(measured.clippedX).toBe(false);
+    expect(measured.clippedY).toBe(false);
+    if (slot === 46)
+      expect(measured.height).toBeGreaterThan(measured.paneHeight);
+    await page.screenshot({
+      path: testInfo.outputPath(`unclipped-hover-${slot}.png`),
+    });
+  }
+  expect(
+    await page.evaluate(() => window.sonarInteractions.state.errors)
+  ).toEqual([]);
+  await page.evaluate(() => window.sonarInteractions.close());
+});
+
+test('scatter legend masks and PNG swatches preserve group symbols', async ({
+  page,
+}, testInfo) => {
+  await openScene(page, {
+    rows: 99,
+    groups: 3,
+    point: true,
+    chart: {
+      legend: 'top',
+      color: 'red',
+      by_style: ['symbol'],
+      symbol_sequence: ['circle', 'diamond', 'triangle'],
+    },
+  });
+  const swatches = page.locator('.sonar-legend-swatch');
+  await expect(swatches).toHaveCount(3);
+  expect(
+    await swatches.evaluateAll(elements =>
+      elements.map(element => element.getAttribute('data-symbol'))
+    )
+  ).toEqual(['circle', 'diamond', 'triangle']);
+  const counts: number[] = [];
+  for (const swatch of await swatches.all()) {
+    const png = await swatch.screenshot();
+    counts.push(
+      await page.evaluate(async encoded => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${encoded}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        ).data;
+        let red = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] > 160 && pixels[i + 1] < 100) red += 1;
+        }
+        return red;
+      }, png.toString('base64'))
+    );
+  }
+  expect(counts[0]).toBeGreaterThan(counts[1]);
+  expect(counts[1]).toBeGreaterThan(counts[2]);
+  expect(counts[2]).toBeGreaterThan(20);
+  const exported = await page.evaluate(async () => {
+    const scene = window.sonarInteractions;
+    const bitmap = await createImageBitmap(await scene.controller.png());
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const host = document.querySelector('#chart')!.getBoundingClientRect();
+    return [...document.querySelectorAll('.sonar-legend-swatch')].map(
+      element => {
+        const rect = element.getBoundingClientRect();
+        const pixels = context.getImageData(
+          rect.x - host.x,
+          rect.y - host.y,
+          rect.width,
+          rect.height
+        ).data;
+        let red = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] > 160 && pixels[i + 1] < 100) red += 1;
+        }
+        return red;
+      }
+    );
+  });
+  for (const [index, count] of exported.entries()) {
+    expect(Math.abs(count - counts[index])).toBeLessThan(20);
+  }
+  expect(exported[0]).toBeGreaterThan(exported[1]);
+  expect(exported[1]).toBeGreaterThan(exported[2]);
+  expect(exported[2]).toBeGreaterThan(20);
+  await page.screenshot({
+    path: testInfo.outputPath('group-symbol-swatches.png'),
+  });
+  await page.evaluate(() => window.sonarInteractions.close());
+});
+test('hover swatches use picked row colors and symbols without legend entries', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/renderer-tests/');
+  await page.evaluate(async () => {
+    const { SceneModel } = (await import(
+      '/renderer-tests/entry.ts' as string
+    )) as typeof Entry;
+    const { interactionScene } = (await import(
+      '/renderer-tests/interactionScene.tsx' as string
+    )) as typeof InteractionScene;
+    const options = {
+      rows: 99,
+      groups: 3,
+      point: true,
+      styled: true,
+      chart: {
+        hover: 'x',
+        legend: false,
+        show_legend: false,
+        by_style: ['symbol'],
+        symbol_sequence: ['circle', 'diamond', 'triangle'],
+        color_scale: ['red', 'blue'],
+      },
+    } satisfies Entry.SceneOptions;
+    const spec = new SceneModel(options).spec;
+    spec.layers[0].channels.color = spec.layers[0].channels.y;
+    window.sonarInteractions = interactionScene({ ...options, spec });
+  });
+  await expect(page.locator('#chart')).toHaveAttribute('data-ready', 'true');
+  await expect(page.getByTestId('sonar-legend-item')).toHaveCount(0);
+  for (const [index, symbol] of ['circle', 'diamond', 'triangle'].entries()) {
+    const point = await page.evaluate(
+      slot => window.sonarInteractions.point(slot),
+      index * 33 + 16
+    );
+    await page.mouse.move(...point);
+    const swatch = page.locator('.sonar-tooltip-swatch');
+    await expect(swatch).toBeVisible();
+    await expect(swatch).toHaveAttribute('data-symbol', symbol);
+    const style = await swatch.evaluate(element => ({
+      color: getComputedStyle(element).backgroundColor,
+      image: getComputedStyle(element).backgroundImage,
+      mask: getComputedStyle(element).maskImage,
+    }));
+    expect(style.image).toBe('none');
+    expect(style.mask).toContain('data:image/svg+xml');
+    const expected = await page.evaluate(() => {
+      const { state, model } = window.sonarInteractions;
+      const hit = state.interaction!.hits[0];
+      const values = Array.from(model.arena.columns.get('F0')!, Number);
+      const low = Math.min(...values);
+      const high = Math.max(...values);
+      const fraction = (Number(hit.values.color) - low) / (high - low);
+      return `rgb(${Math.round(255 * (1 - fraction))}, 0, ${Math.round(
+        255 * fraction
+      )})`;
+    });
+    expect(style.color).toBe(expected);
+  }
+  await page.evaluate(() => window.sonarInteractions.model.style('#00ff00'));
+  await expect(page.locator('.sonar-tooltip-swatch')).toHaveCSS(
+    'background-color',
+    'rgb(0, 255, 0)'
+  );
+  await page.screenshot({ path: testInfo.outputPath('picked-row-swatch.png') });
+  expect(
+    await page.evaluate(() => window.sonarInteractions.state.errors)
+  ).toEqual([]);
   await page.evaluate(() => window.sonarInteractions.close());
 });
 

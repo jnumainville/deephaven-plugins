@@ -6,7 +6,7 @@ import { KeyIndex } from '../src/model/KeyIndex';
 import { SonarRenderer } from '../src/render/SonarRenderer';
 import { WebGpuBackend } from '../src/render/WebGpuBackend';
 import { getSharedDevice } from '../src/render/sharedDevice';
-import type { Channel, Spec } from '../src/spec/sonar-spec';
+import type { Channel, Spec, Json } from '../src/spec/sonar-spec';
 import type { ColumnData, RowBatch } from '../src/transport/DeltaSource';
 import type { SonarTheme } from '../src/render/Backend';
 import { validateSpec } from '../src/spec/validateSpec';
@@ -19,7 +19,8 @@ export async function markScene(
   shape = 'linear',
   horizontal = false,
   logY = false,
-  chrome = false
+  chrome = false,
+  options: Record<string, Json> = {}
 ): Promise<{
   canvas: HTMLCanvasElement;
   errors: string[];
@@ -75,7 +76,12 @@ export async function markScene(
   const spec: Spec = {
     ...original,
     layers: [
-      { ...original.layers[0], mark, channels, options: { line_shape: shape } },
+      {
+        ...original.layers[0],
+        mark,
+        channels,
+        options: { line_shape: shape, ...options },
+      },
     ],
     panes: [
       {

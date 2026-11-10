@@ -27,6 +27,8 @@ export class GpuStyles {
 
   textOffset = 0;
 
+  gradientOffset = 0;
+
   /** Locate a cached SVG mask inside the shared packed storage buffer. */
   symbolOffset(path: string): number {
     const offset = this.symbols.get(path);
@@ -59,6 +61,12 @@ export class GpuStyles {
     const capacity =
       style.hasRows || selected !== undefined ? style.arena.active.length : 0;
     const stops = style.stops();
+    const gradient = style.layer.options.fill_gradient;
+    const gradientStops =
+      Array.isArray(gradient) &&
+      gradient.every(stop => typeof stop === 'string')
+        ? gradient
+        : [];
     const paths = [
       ...new Set(
         groups
@@ -80,7 +88,12 @@ export class GpuStyles {
         this.device.limits.maxBufferSize
       )
     );
-    const signature = JSON.stringify([stops, paths, this.text.revision]);
+    const signature = JSON.stringify([
+      stops,
+      gradientStops,
+      paths,
+      this.text.revision,
+    ]);
     let fresh = false;
     if (
       this.buffer === undefined ||
@@ -90,7 +103,8 @@ export class GpuStyles {
       this.dispose();
       this.capacity = capacity;
       this.stops = signature;
-      this.textOffset = capacity + stops.length + paths.length * 512;
+      this.gradientOffset = capacity + stops.length + paths.length * 512;
+      this.textOffset = this.gradientOffset + gradientStops.length;
       this.size = Math.max(
         32,
         this.textOffset * 32 + this.text.data.byteLength
@@ -156,6 +170,17 @@ export class GpuStyles {
       const values = new Float32Array(stops.length * 8);
       stops.forEach((value, i) => values.set(styleColor(value, theme), i * 8));
       this.device.queue.writeBuffer(this.buffer, capacity * 32, values);
+      if (gradientStops.length > 0) {
+        const colors = new Float32Array(gradientStops.length * 8);
+        gradientStops.forEach((value, i) =>
+          colors.set(styleColor(value, theme), i * 8)
+        );
+        this.device.queue.writeBuffer(
+          this.buffer,
+          this.gradientOffset * 32,
+          colors
+        );
+      }
       for (const [path, offset] of this.symbols) {
         if (theme.resolveSymbol === undefined) {
           throw new Error('SYMBOL_UNAVAILABLE: SVG resolver required');

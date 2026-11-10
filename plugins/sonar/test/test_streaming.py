@@ -26,10 +26,12 @@ class StreamingTest(unittest.TestCase):
                 follow=True,
                 window="PT2H",
                 range_buttons=["PT15M", "PT2H", "all"],
+                fit_y_on_window=True,
             ),
         )
         axis = figure.spec["panes"][0]["axes"]["x"]["options"]
         self.assertEqual("7200000000000", axis["window_span"])
+        self.assertIs(axis["fit_y_on_window"], True)
         self.assertEqual(["900000000000", "7200000000000", "all"], axis["range_spans"])
         updated = figure.update_axes("x", window="PT1H")
         self.assertEqual(
@@ -71,6 +73,7 @@ class StreamingTest(unittest.TestCase):
         source = empty_table(1).update(["X=1.0", "Y=2.0"])
         for options in (
             {"follow": "yes"},
+            {"fit_y_on_window": "yes"},
             {"window": 0},
             {"window": -1},
             {"window": True},

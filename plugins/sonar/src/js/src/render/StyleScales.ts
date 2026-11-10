@@ -63,6 +63,25 @@ export function colorStops(value: Json | undefined): readonly string[] {
   );
 }
 
+/** Sample evenly spaced CSS stops with the shader's clamped linear interpolation. */
+export function rampColor(
+  stops: readonly string[],
+  fraction: number,
+  theme: SonarTheme
+): Color {
+  const position = Math.max(0, Math.min(1, fraction)) * (stops.length - 1);
+  const index = Math.min(Math.floor(position), stops.length - 2);
+  const start = styleColor(stops[index], theme);
+  const end = styleColor(stops[index + 1], theme);
+  const t = position - index;
+  return [
+    start[0] + (end[0] - start[0]) * t,
+    start[1] + (end[1] - start[1]) * t,
+    start[2] + (end[2] - start[2]) * t,
+    start[3] + (end[3] - start[3]) * t,
+  ];
+}
+
 /** Stable group/category colors survive table order, filtering and model reloads. */
 export function paletteIndex(id: bigint, length: number): number {
   return Number(BigInt.asUintN(64, id - BigInt(1)) % BigInt(length));

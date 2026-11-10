@@ -62,6 +62,38 @@ export function validateSpec(value: unknown): Spec {
   if (!validate(value)) {
     throw new Error(`INVALID_SPEC: ${JSON.stringify(validate.errors)}`);
   }
+  for (const [name, allowed] of [
+    ['crosshair', [false, true, 'all']],
+    ['hover_anchor', ['data', 'pointer', 'pane']],
+    ['hover_side', ['left', 'right', 'top', 'bottom']],
+  ] as const) {
+    const option = value.options[name];
+    if (option != null && !allowed.some(choice => choice === option)) {
+      throw new Error(`INVALID_OPTION: ${name} must be ${allowed.join(', ')}`);
+    }
+    for (const layer of value.layers) {
+      const stops = layer.options.fill_gradient;
+      const direction = layer.options.fill_gradient_direction;
+      if (stops !== undefined || direction !== undefined) {
+        if (
+          layer.mark !== 'area' ||
+          !Array.isArray(stops) ||
+          stops.length < 2 ||
+          stops.some(stop => typeof stop !== 'string' || stop.trim() === '')
+        ) {
+          throw new Error(
+            'INVALID_STYLE: fill_gradient requires an area and at least two CSS colors'
+          );
+        }
+        if (
+          direction !== undefined &&
+          !['up', 'down', 'left', 'right'].includes(String(direction))
+        ) {
+          throw new Error('INVALID_STYLE: unknown fill_gradient_direction');
+        }
+      }
+    }
+  }
   const layers = new Map(value.layers.map(layer => [layer.id, layer]));
   const panes = new Map(value.panes.map(pane => [pane.id, pane]));
   if (

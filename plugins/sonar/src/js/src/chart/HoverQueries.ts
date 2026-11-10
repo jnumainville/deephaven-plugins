@@ -3,6 +3,8 @@ import { getOrThrow } from '@deephaven/utils';
 import type { ArenaChanges, MarkArena } from '../model/MarkArena';
 import type { KeyIndex } from '../model/KeyIndex';
 import type { SonarRenderer } from '../render/SonarRenderer';
+import type { SonarTheme } from '../render/Backend';
+import { rampColor } from '../render/StyleScales';
 import { XHoverIndex } from '../render/XHoverIndex';
 import { channelReader } from '../render/values';
 import { scaleValue } from '../render/AxisScale';
@@ -13,6 +15,8 @@ import { hitValues, type HitResult } from './HitValues';
 
 /** Separate asynchronous index/pick ownership from DOM pointer and tooltip state. */
 export class HoverQueries {
+  theme?: SonarTheme;
+
   private readonly indices = new Map<string, XHoverIndex>();
 
   private enabled = false;
@@ -100,24 +104,65 @@ export class HoverQueries {
     const layer = renderer.layers.get(
       Number(getOrThrow(this.arena.columns, 'Layer')[slot])
     );
-    return layer === undefined
-      ? undefined
-      : hitValues(
-          slot,
-          layer,
-          this.arena,
-          this.keys,
-          new Map([
-            [layer.x_axis, renderer.layerAxis(layer.id, 'x')],
-            [layer.y_axis, renderer.layerAxis(layer.id, 'y')],
-          ]),
-          renderer
-            .chartAxes()
-            .filter(axis => axis.pane === renderer.paneLayers.get(layer.id))
-            .map(axis => ({ ...axis, id: axis.name ?? axis.id })),
-          this.format(),
-          renderer.paneLayers.get(layer.id)
-        );
+    const hit =
+      layer === undefined
+        ? undefined
+        : hitValues(
+            slot,
+            layer,
+            this.arena,
+            this.keys,
+            new Map([
+              [layer.x_axis, renderer.layerAxis(layer.id, 'x')],
+              [layer.y_axis, renderer.layerAxis(layer.id, 'y')],
+            ]),
+            renderer
+              .chartAxes()
+              .filter(axis => axis.pane === renderer.paneLayers.get(layer.id))
+              .map(axis => ({ ...axis, id: axis.name ?? axis.id })),
+            this.format(),
+            renderer.paneLayers.get(layer.id)
+          );
+    if (hit === undefined || layer === undefined || this.theme === undefined) {
+      return hit;
+    }
+    const style = renderer.styles.get(layer.id);
+    const id = BigInt(hit.groupId);
+    let color =
+      style?.color(slot, id, this.theme) ??
+      this.theme.palette[
+        (renderer.assignments.slots.get(id) ?? 0) % this.theme.palette.length
+      ];
+    const gradient = layer.options.fill_gradient;
+    if (
+      Array.isArray(gradient) &&
+      gradient.every(stop => typeof stop === 'string')
+    ) {
+      const direction = layer.options.fill_gradient_direction ?? 'up';
+      let fraction = hit.x;
+      if (direction === 'up') fraction = 1;
+      else if (direction === 'down') fraction = 0;
+      else if (direction === 'left') fraction = 1 - hit.x;
+      const fill = rampColor(gradient, fraction, this.theme);
+      color = [fill[0], fill[1], fill[2], fill[3] * color[3]];
+    }
+    const level = Number(getOrThrow(this.arena.columns, 'Lod')[slot]);
+    const first =
+      renderer.groups.get(`${layer.id}/${level}/${id}`)?.slots[0] ?? slot;
+    return {
+      ...hit,
+      swatch: {
+        color: `rgba(${color
+          .slice(0, 3)
+          .map(value => Math.round(value * 255))
+          .join(',')},${color[3]})`,
+        mark: layer.mark,
+        symbol:
+          layer.mark === 'scatter' || layer.mark === 'marker'
+            ? String(style?.group('symbol', id, first) ?? 'circle')
+            : undefined,
+      },
+    };
   }
 
   async closest(

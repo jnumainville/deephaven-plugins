@@ -41,3 +41,23 @@ it('rejects unsupported versions, malformed layouts, axis references and slot al
     expect(() => validateSpec(value)).toThrow('INVALID_SPEC')
   );
 });
+
+it('validates exact-point crosshairs and area-only gradient options', () => {
+  const value = spec();
+  value.options.crosshair = 'all';
+  value.layers[0].mark = 'area';
+  value.layers[0].options.fill_gradient = ['#38bdf800', '#38bdf8'];
+  value.layers[0].options.fill_gradient_direction = 'right';
+  expect(validateSpec(value)).toBe(value);
+  value.options.crosshair = 1;
+  expect(() => validateSpec(value)).toThrow('INVALID_OPTION');
+  value.options.crosshair = true;
+  value.layers[0].options.fill_gradient = ['red'];
+  expect(() => validateSpec(value)).toThrow('INVALID_STYLE');
+  value.layers[0].options.fill_gradient = ['red', 'blue'];
+  value.layers[0].options.fill_gradient_direction = 'diagonal';
+  expect(() => validateSpec(value)).toThrow('INVALID_STYLE');
+  value.layers[0].options.fill_gradient_direction = 'up';
+  value.layers[0].mark = 'line';
+  expect(() => validateSpec(value)).toThrow('INVALID_STYLE');
+});

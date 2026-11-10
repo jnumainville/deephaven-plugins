@@ -86,5 +86,11 @@ export function groupUniforms(
   );
   integers[51] = frame.selected === undefined ? 0 : 1;
   integers[76] = resource?.textOffset ?? 0;
+  const gradient = coordinates.style?.layer.options.fill_gradient;
+  integers[77] = resource?.gradientOffset ?? 0;
+  integers[78] = Array.isArray(gradient) ? gradient.length : 0;
+  integers[79] = ['up', 'down', 'left', 'right'].indexOf(
+    String(coordinates.style?.layer.options.fill_gradient_direction ?? 'up')
+  );
   return integers[37];
 }

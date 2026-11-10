@@ -61,6 +61,29 @@ export function lodChoices(
     );
     let level = candidate === -1 ? widths.length : candidate + 1;
     if (estimated * 1.5 <= limit) level = 0;
+    if (axis.following === true && axis.manual === undefined) {
+      if (axis.window === undefined || axis.window === 'all') {
+        return { layer: layer.id, level };
+      }
+      const coverage =
+        typeof high === 'bigint' && typeof low === 'bigint'
+          ? (high - low) * BigInt(2)
+          : Math.min(Number.MAX_VALUE, span * 2);
+      return {
+        layer: layer.id,
+        level,
+        follow: true,
+        range: [
+          '0',
+          String(
+            typeof coverage === 'bigint' &&
+              coverage > BigInt('9223372036854775807')
+              ? BigInt('9223372036854775807')
+              : coverage
+          ),
+        ],
+      };
+    }
     const bucket = level === 0 ? 0 : Number(widths[level - 1]);
     // Overfetch and quantize to avoid a remote swap for each wheel/follow frame.
     const minimum =

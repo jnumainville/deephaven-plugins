@@ -38,6 +38,7 @@ export default function SonarChart({
   const [error, setError] = useState<Error>();
   const [toolError, setToolError] = useState<Error>();
   const [refining, setRefining] = useState(false);
+  const [detailReady, setDetailReady] = useState(model.lodReady);
   const [interaction, setInteraction] = useState<InteractionChrome>();
   const format = useMemo(
     () =>
@@ -88,7 +89,10 @@ export default function SonarChart({
       surface,
       model,
       formatter.current,
-      setChrome,
+      value => {
+        setChrome(value);
+        setDetailReady(model.lodReady);
+      },
       reason => {
         setError(reason);
         failure.current(reason);
@@ -129,7 +133,13 @@ export default function SonarChart({
       }`}
       data-testid="sonar-chart"
       aria-label="Sonar chart"
-      aria-busy={refining}
+      aria-busy={
+        error === undefined &&
+        (refining || !detailReady || chrome === undefined)
+      }
+      data-initial-loading={
+        error === undefined && (!detailReady || chrome === undefined)
+      }
       role="region"
       tabIndex={0}
       style={
@@ -178,16 +188,20 @@ export default function SonarChart({
         monitor={model.performance}
         enabled={model.spec?.options.performance_hud === true}
       />
-      {refining && error === undefined && (
-        <div
-          className={`sonar-refining ${chromeClass('loading') ?? ''}`}
-          data-sonar-chrome
-          role="status"
-        >
-          <span className="sonar-refining-spinner" aria-hidden="true" />
-          Refining detail...
-        </div>
-      )}
+      {(refining || !detailReady || chrome === undefined) &&
+        error === undefined && (
+          <div
+            className={`sonar-refining ${chromeClass('loading') ?? ''}`}
+            data-sonar-chrome
+            role="status"
+            aria-label={
+              !detailReady ? 'Loading chart' : 'Updating chart detail'
+            }
+            title={!detailReady ? 'Loading chart' : 'Updating chart detail'}
+          >
+            <span className="sonar-refining-spinner" aria-hidden="true" />
+          </div>
+        )}
       {chrome !== undefined && error === undefined && (
         <Grid
           axes={chrome.axes}
@@ -224,9 +238,15 @@ export default function SonarChart({
             <HoverOverlay
               state={interaction}
               chrome={chrome}
-              crosshair={model.spec?.options.crosshair === true}
+              crosshair={
+                model.spec?.options.crosshair === 'all'
+                  ? 'all'
+                  : model.spec?.options.crosshair === true
+              }
               tooltip={model.spec?.options.tooltip !== false}
               unified={model.spec?.options.hover === 'x_unified'}
+              anchor={model.spec?.options.hover_anchor}
+              side={model.spec?.options.hover_side}
               template={
                 typeof model.spec?.options.hover_template === 'string'
                   ? model.spec.options.hover_template

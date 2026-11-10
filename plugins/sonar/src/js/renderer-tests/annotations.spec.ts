@@ -112,7 +112,7 @@ async function open(
 async function ink(
   page: Page,
   slot: number
-): Promise<{ count: number; x: number; y: number }> {
+): Promise<{ count: number; coverage: number; x: number; y: number }> {
   return page.evaluate(async index => {
     const scene = window.sonarAnnotations;
     const image = await createImageBitmap(await scene.controller.png());
@@ -128,8 +128,15 @@ async function ink(
     const y = Math.round(centerY * devicePixelRatio) - 40;
     const { data } = context.getImageData(x, y, 140, 80);
     let count = 0;
+    let coverage = 0;
     let first = -1;
     for (let i = 0; i < data.length; i += 4) {
+      coverage +=
+        (((Math.max(data[i], data[i + 1], data[i + 2]) -
+          Math.min(data[i], data[i + 1], data[i + 2])) /
+          255) *
+          data[i + 3]) /
+        255;
       if (
         Math.max(data[i], data[i + 1], data[i + 2]) -
           Math.min(data[i], data[i + 1], data[i + 2]) >
@@ -142,6 +149,7 @@ async function ink(
     }
     return {
       count,
+      coverage,
       x: (x + (first % 140)) / devicePixelRatio,
       y: (y + Math.floor(first / 140)) / devicePixelRatio,
     };
@@ -189,12 +197,37 @@ test('GPU text is legible, exported, clickable without hover and follows coordin
   await page.screenshot({
     path: test.info().outputPath('annotations-text.png'),
   });
+
   expect(
     await page.evaluate(() => window.sonarAnnotations.state.errors)
   ).toEqual([]);
   await page.evaluate(() => window.sonarAnnotations.close());
 });
 
+test('live-edge text stays inside its pane without clipping the label', async ({
+  page,
+}) => {
+  await open(page, 'text', 1);
+  const counts: number[] = [];
+  for (const x of [0.125, 0.374]) {
+    await page.evaluate(value => {
+      const scene = window.sonarAnnotations;
+      const columns = new Map(
+        [...scene.model.arena.columns].map(([name, values]) => [
+          name,
+          values.slice(0, 1),
+        ])
+      );
+      columns.set('F1', new Float64Array([value]));
+      scene.model.replace({ rowKeys: new Float64Array([0]), columns });
+    }, x);
+    counts.push((await ink(page, 0)).coverage);
+    await page.screenshot({ path: test.info().outputPath(`label-${x}.png`) });
+  }
+  expect(counts[0]).toBeGreaterThan(100);
+  expect(counts[1]).toBeGreaterThanOrEqual(counts[0] * 0.95);
+  await page.evaluate(() => window.sonarAnnotations.close());
+});
 for (const mark of ['rule', 'band', 'rect']) {
   test(`${mark} annotation spans the expected geometry and delivers its row`, async ({
     page,

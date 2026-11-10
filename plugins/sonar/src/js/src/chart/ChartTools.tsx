@@ -164,6 +164,17 @@ export default function ChartTools({
                 <FontAwesomeIcon icon={icons[value]} />
               </button>
             ))}
+          {full && (
+            <button
+              type="button"
+              data-testid="toolbar-clear"
+              aria-label="Clear selection"
+              title="Clear selection"
+              onClick={() => controller.current?.controls.clear()}
+            >
+              <FontAwesomeIcon icon={icons.clear} />
+            </button>
+          )}
           <button
             type="button"
             data-testid="toolbar-reset"
@@ -223,17 +234,6 @@ export default function ChartTools({
                 ))}
               </div>
             ))}
-          {full && (
-            <button
-              type="button"
-              data-testid="toolbar-clear"
-              aria-label="Clear selection"
-              title="Clear selection"
-              onClick={() => controller.current?.controls.clear()}
-            >
-              <FontAwesomeIcon icon={icons.clear} />
-            </button>
-          )}
           <button
             type="button"
             data-testid="toolbar-png"

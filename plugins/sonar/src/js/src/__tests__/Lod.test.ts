@@ -89,7 +89,13 @@ it('draws delivered LOD groups and keeps whole-source bounds while refining to e
   expect([...renderer.groups.values()][0].id).toBe('0/4/7');
   expect(backend.sync).toHaveBeenCalled();
   const axis = renderer.layerAxis(0, 'x');
-  expect(axis.liveExtent).toEqual([BigInt(0), BigInt(100000)]);
+  expect(axis.liveExtent).toEqual([BigInt(0), BigInt(200)]);
+  expect(axis.fitted).toMatchObject({
+    origin: BigInt(0),
+    min: -4000,
+    max: 104000,
+  });
+  const fitted = axis.fitted;
   expect(lodChoices(renderer, 800, 600)[0].level).toBeGreaterThan(0);
   axis.manual = { ...axis.automatic, origin: BigInt(150), min: 0, max: 1 };
   const choice = lodChoices(renderer, 800, 600)[0];
@@ -104,12 +110,28 @@ it('draws delivered LOD groups and keeps whole-source bounds while refining to e
     '0/0/7',
   ]);
   expect(axis.manual?.origin).toBe(BigInt(150));
-  expect(axis.liveExtent).toEqual([BigInt(0), BigInt(100000)]);
+  expect(axis.liveExtent).toEqual([BigInt(0), BigInt(150)]);
+  expect(axis.fitted).toEqual(fitted);
 });
 
 it('uses positive whole-source bounds for log axes instead of the filtered aggregate range', () => {
   const { renderer } = fixture(true);
   expect(renderer.layerAxis(0, 'y').liveExtent).toEqual([1, 1000]);
+});
+
+it('holds following ticks at delivered geometry and requests an engine-following window', () => {
+  const { renderer } = fixture();
+  const axis = renderer.layerAxis(0, 'x');
+  axis.following = true;
+  axis.window = BigInt(100);
+  renderer.sync();
+  expect(axis.liveExtent?.[1]).toBe(BigInt(200));
+  const choice = lodChoices(renderer, 800, 600)[0];
+  expect(choice).toMatchObject({ follow: true, range: ['0', '200'] });
+  axis.automatic = { ...axis.automatic, origin: BigInt(100000) };
+  expect(lodChoices(renderer, 800, 600)[0]).toEqual(choice);
+  axis.manual = axis.automatic;
+  expect(lodChoices(renderer, 800, 600)[0].follow).not.toBe(true);
 });
 
 it('budgets M4 representatives across source groups instead of multiplying pixel density per trace', () => {
@@ -231,6 +253,7 @@ it('coalesces requests and waits for replacement snapshots before requesting the
   );
   const fail = jest.fn();
   const requests = new LodRequests(widget, () => source, replace, fail);
+  expect(requests.ready).toBe(false);
   const loading = jest.fn();
   requests.subscribe(loading);
   expect(loading.mock.calls).toEqual([[false]]);
@@ -271,6 +294,7 @@ it('coalesces requests and waits for replacement snapshots before requesting the
   finish?.();
   await jest.advanceTimersByTimeAsync(0);
   expect(loading.mock.calls).toEqual([[false], [true], [false]]);
+  expect(requests.ready).toBe(true);
   requests.update([{ layer: 0, level: 2 }]);
   requests.update([{ layer: 0, level: 0, range: ['100', '110'] }]);
   await jest.advanceTimersByTimeAsync(100);

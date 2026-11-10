@@ -27,6 +27,11 @@ export interface HitResult {
   readonly x: number;
   readonly y: number;
   readonly label: string;
+  readonly swatch?: {
+    readonly color: string;
+    readonly mark: string;
+    readonly symbol?: string;
+  };
 }
 
 /** Text-only templates intentionally cannot inject HTML or execute expressions. */

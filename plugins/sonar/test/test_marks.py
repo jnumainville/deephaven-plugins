@@ -46,6 +46,43 @@ class MarksTest(unittest.TestCase):
         empty = sn.histogram(source.head(0), "X", bins=2, range=[0, 4])
         self.assertEqual(0, empty.tables["marks"].size)
 
+    def test_histogram_stacked_normalization_ticks(self):
+        """Stack normalized group bins with live endpoints and no new exports."""
+        source = input_table(
+            {"Id": d.long, "X": d.double, "Sym": d.string}, key_cols="Id"
+        )
+        source.add(
+            empty_table(8).update(
+                ["Id=ii", "X=(double)(ii % 4)", "Sym=ii < 4 ? `A` : `B`"]
+            )
+        )
+        figure = sn.histogram(
+            source,
+            "X",
+            by="Sym",
+            bins=2,
+            range=[0, 4],
+            barmode="stack",
+            histnorm="probability",
+        )
+        marks = figure.tables["marks"]
+        self.assertEqual([0.5, 1.0, 0.5, 1.0], values(figure, "y"))
+        self.assertEqual([0.0, 0.5, 0.0, 0.5], values(figure, "y2"))
+        source.add(empty_table(2).update(["Id=8L + ii", "X=0.0", "Sym=`B`"]))
+        expected = [0.5, 0.5 + 2 / 3, 0.5, 0.5 + 1 / 3]
+        for actual, target in zip(values(figure, "y"), expected):
+            self.assertAlmostEqual(target, actual)
+        for actual, target in zip(values(figure, "y2"), [0.0, 0.5, 0.0, 0.5]):
+            self.assertAlmostEqual(target, actual)
+        self.assertIs(marks, figure.tables["marks"])
+        self.assertEqual({"marks", "keys"}, set(figure.tables))
+        overlay = figure.update_layers(barmode="overlay")
+        for actual, target in zip(
+            sorted(values(overlay, "y")), sorted([0.5, 0.5, 2 / 3, 1 / 3])
+        ):
+            self.assertAlmostEqual(target, actual)
+        self.assertTrue(all(value == 0 for value in values(overlay, "y2")))
+
     def test_heatmap_aggregates_cells(self):
         """Aggregate repeated x/y coordinates and keep count-only cells available."""
         source = empty_table(4).update(["X=(double)(ii % 2)", "Y=0.0", "Z=(double)ii"])
@@ -54,6 +91,38 @@ class MarksTest(unittest.TestCase):
         counts = sn.heatmap(source, "X", "Y")
         self.assertEqual([2.0, 2.0], values(counts, "color"))
         self.assertEqual(2, figure.tables["marks"].size)
+
+    def test_area_gradients(self):
+        """Carry area-only color stops and direction without additional transport columns."""
+        source = empty_table(3).update(["X=ii", "Y=(double)ii", "right=0.0"])
+        figure = sn.area(
+            source,
+            "X",
+            "Y",
+            fill_gradient=["#38bdf800", "#38bdf8"],
+            fill_gradient_direction="right",
+        )
+        options = figure.spec["layers"][0]["options"]
+        self.assertEqual(["#38bdf800", "#38bdf8"], options["fill_gradient"])
+        self.assertEqual("right", options["fill_gradient_direction"])
+        self.assertNotIn(
+            "fill_gradient_direction", figure.spec["layers"][0]["channels"]
+        )
+        self.assertEqual({"marks", "keys"}, set(figure.tables))
+        for options in (
+            {"fill_gradient": ["red"]},
+            {"fill_gradient": ["red", 1]},
+            {"fill_gradient": ["red", ""]},
+            {"fill_gradient_direction": "up"},
+            {"fill_gradient": ["red", "blue"], "fill_gradient_direction": "diagonal"},
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(ValueError, "INVALID_STYLE"),
+            ):
+                sn.area(source, "X", "Y", **options)
+        with self.assertRaisesRegex(ValueError, "INVALID_STYLE"):
+            sn.line(source, "X", "Y", fill_gradient=["red", "blue"])
 
     def test_integer_heatmap_average_ticks(self):
         """Retain fractional averages of long values as source cells change."""
@@ -88,6 +157,7 @@ class MarksTest(unittest.TestCase):
             {"bins": True},
             {"range": [1, 0]},
             {"histnorm": "bogus"},
+            {"barmode": "bogus"},
         ):
             with (
                 self.subTest(options=options),

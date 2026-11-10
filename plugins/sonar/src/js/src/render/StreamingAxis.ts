@@ -38,6 +38,12 @@ export function windowSpan(value: unknown): WindowSpan {
 /** Validate the language-neutral viewport contract before allocating subscriptions. */
 export function validateStreaming(axis: Axis): void {
   const { options } = axis;
+  if (
+    options.fit_y_on_window !== undefined &&
+    typeof options.fit_y_on_window !== 'boolean'
+  ) {
+    throw new Error('INVALID_AXIS: fit_y_on_window must be a boolean');
+  }
   if (options.follow !== undefined && typeof options.follow !== 'boolean') {
     throw new Error('INVALID_AXIS: follow must be a boolean');
   }

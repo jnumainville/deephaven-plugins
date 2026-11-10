@@ -15,6 +15,9 @@ export interface LegendItem {
   readonly group: Readonly<Record<string, string | null>>;
   readonly label: string;
   readonly color: string;
+  readonly background?: string;
+  readonly swatch?: string;
+  readonly symbol?: string;
   readonly hidden: boolean;
   readonly stats: Readonly<Record<string, string>>;
   readonly last?: { y: number; label: string; pane?: string };
@@ -130,8 +133,13 @@ export class ChartInteractions {
 
   /** Publish live dictionary statistics and last labels only after a successful frame. */
   frame(theme: SonarTheme): void {
+    if (this.navigation.active) {
+      this.clear();
+      return;
+    }
     const renderer = this.renderer();
     if (renderer === undefined) return;
+    if (this.queries !== undefined) this.queries.theme = theme;
     this.items = legendState(
       renderer,
       this.model.keys,

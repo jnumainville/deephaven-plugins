@@ -61,7 +61,6 @@ class Handlers:
 def validate_options(options: Mapping[str, Json]) -> None:
     """Reject malformed implemented options instead of silently disabling features."""
     for name in (
-        "crosshair",
         "tooltip",
         "last_value_labels",
         "legend_highlight",
@@ -81,11 +80,17 @@ def validate_options(options: Mapping[str, Json]) -> None:
     ):
         raise SonarError("INVALID_OPTION", "legend_dim_opacity must be between 0 and 1")
     for name, allowed in (
+        ("crosshair", (False, True, "all")),
         ("hover", (False, "closest", "x", "x_unified")),
+        ("hover_anchor", ("data", "pointer", "pane")),
+        ("hover_side", ("left", "right", "top", "bottom")),
         ("interactive", ("full", "view", "static")),
         ("legend", (False, "right", "left", "top", "bottom", "inside", "per_pane")),
     ):
-        if name in options and options[name] not in allowed:
+        if name in options and (
+            options[name] not in allowed
+            or (name == "crosshair" and not isinstance(options[name], (bool, str)))
+        ):
             raise SonarError("INVALID_OPTION", f"Invalid {name}: {options[name]}")
     stats = options.get("legend_stats", [])
     if (

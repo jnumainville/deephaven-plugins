@@ -87,7 +87,16 @@ export class ChartController {
       SonarModel,
       'spec' | 'arena' | 'keys' | 'subscribe' | 'performance'
     > &
-      Partial<Pick<SonarModel, 'events' | 'updateLod' | 'setLodNavigating'>>,
+      Partial<
+        Pick<
+          SonarModel,
+          | 'events'
+          | 'updateLod'
+          | 'setLodNavigating'
+          | 'subscribeLod'
+          | 'lodReady'
+        >
+      >,
     private format: TickFormatter,
     private readonly publish: (chrome: ChartChrome) => void,
     private readonly onError: (error: Error) => void,
@@ -190,6 +199,9 @@ export class ChartController {
         }
       })
     );
+    if (model.subscribeLod !== undefined) {
+      this.cleanup.push(model.subscribeLod(() => this.invalidate()));
+    }
     element.addEventListener('sonar:benchmark', this.benchmark);
     window.addEventListener('resize', this.invalidate);
     this.cleanup.push(() => {
@@ -349,6 +361,7 @@ export class ChartController {
       const streaming = this.controls.streaming(axes);
       this.interactions.frame(this.theme);
       const signature = JSON.stringify({
+        detailReady: this.model.lodReady,
         width,
         height,
         viewport,

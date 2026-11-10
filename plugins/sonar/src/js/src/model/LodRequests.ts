@@ -8,6 +8,7 @@ export interface LodChoice {
   readonly layer: number;
   readonly level: number;
   readonly range?: readonly [string, string];
+  readonly follow?: boolean;
 }
 
 /** Coalesce navigation; own at most one replacement and retire stale table handles. */
@@ -15,6 +16,11 @@ export class LodRequests {
   private latest?: { signature: string; layers: readonly LodChoice[] };
 
   private installed = '';
+
+  /** Whether a viewport-sized replacement has completed its first snapshot. */
+  get ready(): boolean {
+    return this.installed !== '';
+  }
 
   private requested = '';
 

@@ -130,6 +130,7 @@ export class SonarRenderer {
         layer.mark === 'text' ||
         layer.options.style_keys === true ||
         layer.options.by_style !== undefined ||
+        layer.options.fill_gradient !== undefined ||
         STYLE_NAMES.some(
           name =>
             layer.channels[name] !== undefined ||
@@ -199,6 +200,7 @@ export class SonarRenderer {
           const channelName = Object.entries(definition.channels).find(
             ([, channel]) => channel === value.channel
           )?.[0];
+          const delivered = value.bounds.update(changes);
           const bounds =
             (axis.dimension === 'x' || definition.mark !== 'bar'
               ? sourceExtent(
@@ -208,15 +210,22 @@ export class SonarRenderer {
                     : channelName ?? axis.dimension,
                   value.channel
                 )
-              : undefined) ?? value.bounds.update(changes);
+              : undefined) ?? delivered;
           if (bounds !== undefined) {
             if (this.layers.get(value.layer)?.options.annotation !== true) {
+              const live =
+                axis.dimension === 'x' && delivered !== undefined
+                  ? ([
+                      bounds[0],
+                      delivered[1] < bounds[1] ? delivered[1] : bounds[1],
+                    ] as const)
+                  : bounds;
               liveExtent =
                 liveExtent === undefined
-                  ? bounds
+                  ? live
                   : [
-                      bounds[0] < liveExtent[0] ? bounds[0] : liveExtent[0],
-                      bounds[1] > liveExtent[1] ? bounds[1] : liveExtent[1],
+                      live[0] < liveExtent[0] ? live[0] : liveExtent[0],
+                      live[1] > liveExtent[1] ? live[1] : liveExtent[1],
                     ];
             }
             extent =

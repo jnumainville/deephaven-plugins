@@ -7,6 +7,13 @@ import type { HitResult } from './HitValues';
 import type { LegendItem } from './ChartInteractions';
 import type { TickFormatter } from './ChartController';
 
+const GRADIENT_DIRECTIONS: Readonly<Record<string, string>> = {
+  up: 'top',
+  down: 'bottom',
+  left: 'left',
+  right: 'right',
+};
+
 /** Read only per-group descriptors; no legend statistic scans of mark data. */
 export function legendState(
   renderer: SonarRenderer,
@@ -28,7 +35,12 @@ export function legendState(
       const entry = keys.group(group.layer, id);
       const style = renderer.styles.get(group.layer);
       const color = style?.group('color', id, group.slots[0]);
-      const rgba =
+      const rowColor =
+        layer?.channels.color !== undefined &&
+        style?.override('color', id) !== true
+          ? style?.row(group.slots[0], theme)
+          : undefined;
+      let rgba =
         typeof color === 'string'
           ? styleColor(color, theme)
           : theme.palette[
@@ -37,9 +49,22 @@ export function legendState(
                 : (renderer.assignments.slots.get(id) ?? 0) %
                   theme.palette.length
             ];
+      if (rowColor !== undefined && rowColor[3] >= 0) {
+        rgba = [rowColor[0], rowColor[1], rowColor[2], rowColor[3]];
+      }
       const groupValues = Object.fromEntries(
         (layer?.by ?? []).map((name, i) => [name, entry?.by[i] ?? null])
       );
+      const gradient = layer?.options.fill_gradient;
+      const fillBackground =
+        Array.isArray(gradient) &&
+        gradient.every(stop => typeof stop === 'string')
+          ? `linear-gradient(to ${
+              GRADIENT_DIRECTIONS[
+                String(layer?.options.fill_gradient_direction ?? 'up')
+              ]
+            }, ${gradient.join(',')})`
+          : undefined;
       const lastEnabled =
         spec?.options.last_value_labels ?? layer?.options.last_value_labels;
       const last =
@@ -82,6 +107,16 @@ export function legendState(
           .slice(0, 3)
           .map(v => Math.round(v * 255))
           .join(',')},${rgba[3]})`,
+        background:
+          fillBackground ??
+          (rowColor?.[3] === -2
+            ? `linear-gradient(to right, ${style?.stops().join(',') ?? ''})`
+            : undefined),
+        swatch: layer?.mark,
+        symbol:
+          layer?.mark === 'scatter' || layer?.mark === 'marker'
+            ? String(style?.group('symbol', id, group.slots[0]) ?? 'circle')
+            : undefined,
         hidden: renderer.hidden.has(group.id),
         stats,
         last:

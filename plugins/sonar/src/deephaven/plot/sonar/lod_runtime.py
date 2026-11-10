@@ -138,6 +138,16 @@ class LodPyramid:
                         "INVALID_LOD_VIEW", "Level is outside this pyramid"
                     )
                 bounds = self._range(choice.get("range"), self.layers[id])
+                following = choice.get("follow", False)
+                if type(following) is not bool or (
+                    following and (bounds is None or cfg is None)
+                ):
+                    raise SonarError(
+                        "INVALID_LOD_VIEW", "Following requires an LOD coordinate range"
+                    )
+                if following and bounds is not None:
+                    parts.append(self._following(id, level, bounds))
+                    continue
                 connected = self.layers[id].mark in ("line", "area")
                 raw = self._filter(self.raw[id], bounds, connected)
                 if cfg is not None and level == 0 and raw.size > cfg.max_raw_rows:
@@ -169,11 +179,48 @@ class LodPyramid:
             len(cfg.widths),
         )
 
+    def _following(
+        self, id: int, level: int, bounds: tuple[int | float, int | float]
+    ) -> Table:
+        """Move bounded coverage with the engine's live edge, including latest annotations."""
+        span = bounds[1] - bounds[0]
+        integer = self.layers[id].channels["x"].type == "i64"
+        if integer:
+            span = min(int(span), 2**63 - 1)
+            lower = (
+                f"Max_x < {-(2**63) + 1 + span}L ? {-(2**63) + 1}L : Max_x - {span}L"
+            )
+        else:
+            if not math.isfinite(span):
+                raise SonarError("INVALID_LOD_VIEW", "Following span must be finite")
+            lower = f"Max_x - {float(span)!r}"
+        edge = self.summaries[id].view(["__lod_follow=true", f"__lod_lower={lower}"])
+        raw = (
+            self.raw[id]
+            .update_view("__lod_follow=true")
+            .natural_join(edge, on="__lod_follow", joins="__lod_lower")
+            .where("__lod_x >= __lod_lower")
+            .drop_columns(["__lod_follow", "__lod_lower"])
+        )
+        if self.layers[id].mark in ("line", "area"):
+            raw = raw.sort(["GroupId", "__lod_x", "RowIdHi", "RowIdLo"])
+        cfg = self.configs[id]
+        if level == 0 and raw.size > cfg.max_raw_rows:
+            level = self._coarse_level(id, float(span))
+        fallback_level = level or self._coarse_level(id, float(span))
+        coarse = reduce(
+            raw, self.layers[id], cfg.widths[fallback_level - 1], fallback_level
+        )
+        if level != 0:
+            return _align(coarse, self.schema)
+        if raw.is_refreshing:
+            return self._guard_detail(id, raw, coarse)
+        return _align(raw, self.schema)
+
     def _guard_raw(
         self, id: int, raw: Table, bounds: tuple[int | float, int | float] | None
     ) -> Table:
         """Switch a growing raw view to M4/sum inside the engine, before client delivery."""
-        cfg = self.configs[id]
         record = list(self.summaries[id].iter_dict(["Min_x", "Max_x"]))[0]
         low, high = record["Min_x"], record["Max_x"]
         span = (
@@ -182,12 +229,17 @@ class LodPyramid:
             else (high - low if low is not None and high is not None else 0)
         )
         level = self._coarse_level(id, float(span))
-        count = raw.agg_by(agg.count_("__lod_size")).update_view("__lod_guard=true")
         fallback = self._filter(
             self._level(id, level, bounds),
             bounds,
             self.layers[id].mark in ("line", "area"),
         )
+        return self._guard_detail(id, raw, fallback)
+
+    def _guard_detail(self, id: int, raw: Table, fallback: Table) -> Table:
+        """Keep a live raw view within its budget using an engine-side fallback."""
+        cfg = self.configs[id]
+        count = raw.agg_by(agg.count_("__lod_size")).update_view("__lod_guard=true")
         parts = []
         for table, condition in (
             (raw, f"__lod_size <= {cfg.max_raw_rows}"),

@@ -271,7 +271,12 @@ export class ChartNavigation {
     if (this.element.hasPointerCapture(event.pointerId)) {
       this.element.releasePointerCapture(event.pointerId);
     }
-    this.touch();
+    if (box === 'select') {
+      clearTimeout(this.settle);
+      this.settle = undefined;
+      this.active = false;
+      this.activity(false);
+    } else this.touch();
   };
 
   private reset = (event: MouseEvent): void => {
