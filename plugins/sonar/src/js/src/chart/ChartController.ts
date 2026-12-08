@@ -21,6 +21,7 @@ import { exportPng } from './exportPng';
 import { lodChoices } from '../render/LodSelection';
 import { parseLink } from '../link/LinkBus';
 import { ChartLink } from './ChartLink';
+import { ChartViewSync } from './ChartViewSync';
 
 export type TickFormatter = (axis: ChartAxis, value: Scalar) => string;
 
@@ -79,6 +80,8 @@ export class ChartController {
 
   readonly interactions: ChartInteractions;
 
+  private readonly viewSync: ChartViewSync;
+
   private readonly chromeLayout: ChromeLayout;
 
   private readonly link?: ChartLink;
@@ -99,6 +102,9 @@ export class ChartController {
           | 'setLodNavigating'
           | 'subscribeLod'
           | 'lodReady'
+          | 'onViewAction'
+          | 'sendViewChange'
+          | 'controlled'
         >
       >,
     private format: TickFormatter,
@@ -161,7 +167,10 @@ export class ChartController {
         this.invalidate();
       },
       error => this.errors.report(error),
-      saveView,
+      view => {
+        saveView(view);
+        this.viewSync.changed();
+      },
       savedView,
       () => this.link?.lead()
     );
@@ -178,6 +187,15 @@ export class ChartController {
       error => this.errors.report(error),
       () => this.controls.changed(false),
       this.link
+    );
+    this.viewSync = new ChartViewSync(
+      model,
+      model.spec?.panes.map(pane => pane.id) ?? [],
+      () => this.renderer,
+      this.controls,
+      () => this.interactions,
+      this.invalidate,
+      error => this.errors.report(error)
     );
     const observer = new ResizeObserver(entries => {
       const rect = entries[0]?.contentRect;
@@ -337,6 +355,7 @@ export class ChartController {
         this.dataDirty = false;
       }
       this.link?.frame();
+      if (!this.restorePending) this.viewSync.frame();
       const ratio = window.devicePixelRatio || 1;
       this.model.updateLod?.(
         lodChoices(this.renderer, this.width, this.height)
@@ -517,5 +536,6 @@ export class ChartController {
     this.chromeLayout.close();
     this.interactions.close();
     this.link?.close();
+    this.viewSync.close();
   }
 }

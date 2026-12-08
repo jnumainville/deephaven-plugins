@@ -1,6 +1,12 @@
 import type { Axis } from '../spec/sonar-spec';
 import type { AxisState } from './RendererAxes';
-import { makeScale, project, scaleValue, type AxisScale } from './AxisScale';
+import {
+  makeScale,
+  project,
+  scaleValue,
+  withDomain,
+  type AxisScale,
+} from './AxisScale';
 import { relative, type Scalar } from './values';
 
 export type WindowSpan = Scalar | 'all';
@@ -105,7 +111,8 @@ export function updateStreaming(axis: AxisState, fitted: AxisScale): void {
   let automatic = fitted;
   if (
     axis.definition.options.autorange === 'expand' &&
-    axis.expanded !== undefined
+    axis.expanded !== undefined &&
+    axis.expanded.empty !== true
   ) {
     const previous = axis.expanded;
     const low = project(
@@ -118,11 +125,16 @@ export function updateStreaming(axis: AxisState, fitted: AxisScale): void {
       fitted.origin,
       fitted.type
     );
-    automatic = {
-      ...fitted,
-      min: Math.min(fitted.min, low),
-      max: Math.max(fitted.max, high),
-    };
+    // Data vanishing (e.g. filtered away) keeps the expanded range.
+    automatic =
+      fitted.empty === true
+        ? previous
+        : withDomain(
+            fitted,
+            fitted.origin,
+            Math.min(fitted.min, low),
+            Math.max(fitted.max, high)
+          );
   }
   const expanded = automatic;
   const initialize =

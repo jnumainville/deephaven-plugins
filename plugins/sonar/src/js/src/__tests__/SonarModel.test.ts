@@ -4,6 +4,7 @@ import { SonarModel } from '../model/SonarModel';
 import type { TableHandle, WidgetHandle } from '../transport/jsapi/JsApiEvents';
 import {
   api,
+  delta,
   Events,
   ManualSource,
   marks,
@@ -343,4 +344,154 @@ it('surfaces a table failure to observers and releases both sources', async () =
   keySource.onError?.(new Error('TABLE_DISCONNECTED'));
   expect(model.getState().error?.message).toBe('TABLE_DISCONNECTED');
   expect(markSource.closed && keySource.closed).toBe(true);
+});
+
+/** Build one Table export reference around a mock table. */
+function tableExport(table: TableHandle): dh.WidgetExportedObject {
+  return {
+    type: 'Table',
+    fetch: jest.fn(async () => table),
+    close: jest.fn(),
+    reexport: jest.fn(),
+  };
+}
+
+/** Start a filterable model whose sources are looked up per table handle. */
+async function filterable(): Promise<{
+  model: SonarModel;
+  widget: WidgetHandle;
+  events: Events;
+  sources: Map<TableHandle, ManualSource>;
+  initial: TableHandle[];
+}> {
+  const initial = [mockTable().table, mockTable(keys([])).table];
+  const events = new Events();
+  const widget: WidgetHandle = {
+    exportedObjects: initial.map(tableExport),
+    close: jest.fn(),
+    sendMessage: jest.fn(),
+    getDataAsString: jest.fn(() =>
+      JSON.stringify({
+        type: 'FIGURE',
+        spec: spec(),
+        tables: { marks: 0, keys: 1 },
+        filters: [{ name: 'Sym', type: 'java.lang.String', required: true }],
+        missing: ['Sym'],
+        view: true,
+      })
+    ),
+    addEventListener: events.addEventListener.bind(events),
+  };
+  const sources = new Map<TableHandle, ManualSource>();
+  const model = new SonarModel(api, widget, table => {
+    const source = new ManualSource();
+    sources.set(table, source);
+    return source;
+  });
+  await model.start();
+  sources.get(initial[0])?.emit({ type: 'snapshot', rows: marks([]) });
+  sources.get(initial[1])?.emit({ type: 'snapshot', rows: keys([]) });
+  return { model, widget, events, sources, initial };
+}
+
+/** Push a TABLES message with fresh marks and keys tables. */
+async function pushTables(
+  events: Events,
+  missing: string[] = []
+): Promise<TableHandle[]> {
+  const tables = [mockTable().table, mockTable(keys([])).table];
+  events.emit('message', {
+    exportedObjects: tables.map(tableExport),
+    getDataAsString: () =>
+      JSON.stringify({ type: 'TABLES', revision: 1, missing }),
+  });
+  await new Promise(resolve => {
+    setTimeout(resolve, 0);
+  });
+  return tables;
+}
+
+it('swaps marks and keys together only after both replacement snapshots', async () => {
+  const { model, events, sources, initial } = await filterable();
+  expect(model.filters).toEqual({
+    columns: [{ name: 'Sym', type: 'java.lang.String', required: true }],
+    missing: ['Sym'],
+  });
+  expect(model.controlled).toBe(true);
+  const next = await pushTables(events);
+  expect(model.filters.missing).toEqual([]);
+  const [marksSource, keysSource] = next.map(table => sources.get(table));
+  marksSource?.emit({ type: 'snapshot', rows: marks([{ id: BigInt(1) }]) });
+  expect(model.arena?.size).toBe(0);
+  expect(sources.get(initial[0])?.closed).toBe(false);
+  keysSource?.emit({ type: 'snapshot', rows: keys([{ id: BigInt(7) }]) });
+  await new Promise(resolve => {
+    setTimeout(resolve, 0);
+  });
+  expect(model.getState()).toEqual({ status: 'ready', rows: 1, keys: 1 });
+  expect(model.keys.group(0, BigInt(7))).toBeDefined();
+  initial.forEach(table => {
+    expect(sources.get(table)?.closed).toBe(true);
+    expect(table.close).toHaveBeenCalledTimes(1);
+  });
+  marksSource?.emit(delta(marks([{ id: BigInt(2), key: 1 }])));
+  expect(model.arena?.size).toBe(2);
+  model.close();
+  next.forEach(table => expect(table.close).toHaveBeenCalledTimes(1));
+});
+
+it('abandons a superseded swap and closes its tables', async () => {
+  const { model, events, sources } = await filterable();
+  const first = await pushTables(events);
+  const second = await pushTables(events);
+  first.forEach(table => {
+    expect(sources.get(table)?.closed).toBe(true);
+    expect(table.close).toHaveBeenCalledTimes(1);
+  });
+  second.forEach(table => expect(sources.get(table)?.closed).toBe(false));
+  expect(model.getState().status).not.toBe('error');
+  model.close();
+});
+
+it('sends changed filter sets, re-sends after an error and queues view actions', async () => {
+  const { model, widget, events } = await filterable();
+  model.setFilters({ Sym: 'A' });
+  model.setFilters({ Sym: 'A' });
+  expect(widget.sendMessage).toHaveBeenCalledTimes(1);
+  events.emit('message', {
+    exportedObjects: [],
+    getDataAsString: () => '{"type":"FILTER_ERROR","message":"bad"}',
+  });
+  expect(model.filters.error).toBe('bad');
+  model.setFilters({ Sym: 'A' });
+  expect(widget.sendMessage).toHaveBeenCalledTimes(2);
+  events.emit('message', {
+    exportedObjects: [],
+    getDataAsString: () =>
+      JSON.stringify({
+        type: 'VIEW_ACTION',
+        revision: 3,
+        action: 'range',
+        args: { axis: 'x', range: { min: '1', max: 2 } },
+      }),
+  });
+  const actions = jest.fn();
+  model.onViewAction(actions);
+  expect(actions).toHaveBeenCalledWith({
+    action: 'range',
+    revision: 3,
+    axis: 'x',
+    range: { min: '1', max: 2 },
+  });
+  events.emit('message', {
+    exportedObjects: [],
+    getDataAsString: () =>
+      JSON.stringify({
+        type: 'VIEW_ACTION',
+        revision: 4,
+        action: 'x',
+        args: {},
+      }),
+  });
+  expect(model.getState().error?.message).toContain('unsupported view action');
 });

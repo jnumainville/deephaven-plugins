@@ -68,6 +68,8 @@ def constructors() -> str:
             "    style_map: Table | None = None,",
             "    by_style: Sequence[str] | None = None,",
             "    hover_data: Sequence[str] | None = None,",
+            "    filter_by: str | Sequence[str] | bool | None = None,",
+            "    required_filter_by: str | Sequence[str] | bool | None = None,",
             *[
                 f"    {name}: Callback | None = None,"
                 for name in (
@@ -106,6 +108,8 @@ def constructors() -> str:
             "        style_map: Live Table keyed by by columns with registered style outputs.",
             "        by_style: Automatic group style channels; omitted means color, [] disables.",
             "        hover_data: Extra source columns carried in the existing marks/keys tables.",
+            "        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.",
+            "        required_filter_by: Like filter_by, but no data is shown until every column is filtered.",
             "        on_click: Mark-click callback.",
             "        on_hover: Hover-change callback, throttled by the client.",
             "        on_unhover: Callback when the pointer leaves a mark.",
@@ -137,7 +141,9 @@ def constructors() -> str:
             "    }",
             "    styling = {name: value for name, value in styling.items() if value is not None}",
             f'    return mark(table, "{name}", by=by, columns=columns, row_id=row_id, axes=axes,',
-            "                hover_data=hover_data, on_click=on_click, on_hover=on_hover,",
+            "                hover_data=hover_data, filter_by=filter_by,",
+            "                required_filter_by=required_filter_by,",
+            "                on_click=on_click, on_hover=on_hover,",
             "                on_unhover=on_unhover, on_legend_click=on_legend_click,",
             "                on_legend_double_click=on_legend_double_click,",
             "                on_double_click=on_double_click, on_select=on_select,",

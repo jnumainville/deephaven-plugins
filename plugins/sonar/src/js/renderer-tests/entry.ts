@@ -9,6 +9,7 @@ import { getSharedDevice } from '../src/render/sharedDevice';
 import { ChartController } from '../src/chart/ChartController';
 import type { ChartChrome } from '../src/chart/Axes';
 import type { ModelState } from '../src/model/SonarModel';
+import type { ViewAction } from '../src/model/ViewMessages';
 import type { RowBatch, ColumnData } from '../src/transport/DeltaSource';
 import type { SonarTheme } from '../src/render/Backend';
 import { splitInteger } from '../src/render/values';
@@ -337,6 +338,32 @@ export class SceneModel {
         removed: new Float64Array(),
       });
     }
+  }
+
+  /** Whether view changes are reported, as for a figure displayed through `sn.view`. */
+  controlled = false;
+
+  /** VIEW_CHANGE payloads the chart reported, newest last. */
+  readonly viewChanges: unknown[] = [];
+
+  private viewListener?: (action: ViewAction) => void;
+
+  /** Accept the chart's view-action listener, as the production model does. */
+  onViewAction(listener: (action: ViewAction) => void): () => void {
+    this.viewListener = listener;
+    return () => {
+      this.viewListener = undefined;
+    };
+  }
+
+  /** Deliver one Python view-controller action to the mounted chart. */
+  viewAction(action: ViewAction): void {
+    this.viewListener?.(action);
+  }
+
+  /** Record a settled view report instead of sending it to a server. */
+  sendViewChange(change: unknown): void {
+    if (this.controlled) this.viewChanges.push(change);
   }
 
   /** Retain callbacks exactly as the production model does. */

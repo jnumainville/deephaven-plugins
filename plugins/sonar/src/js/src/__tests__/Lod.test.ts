@@ -513,3 +513,52 @@ it('cancels an already-subscribed replacement at gesture start and retries only 
   requests.close();
   jest.useRealTimers();
 });
+
+it('discards replies for replaced figure tables and re-requests the view on resume', async () => {
+  jest.useFakeTimers();
+  const events = new Events();
+  const widget: WidgetHandle = {
+    exportedObjects: [],
+    close: jest.fn(),
+    getDataAsString: () => '',
+    addEventListener: events.addEventListener.bind(events),
+    sendMessage: jest.fn(),
+  };
+  const fail = jest.fn();
+  const requests = new LodRequests(
+    widget,
+    () => new ManualSource(),
+    jest.fn(async () => undefined),
+    fail
+  );
+  requests.update([{ layer: 0, level: 1 }]);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(1);
+  expect(requests.reset()).toBeUndefined();
+  const stale = {
+    type: 'Table',
+    fetch: jest.fn(),
+    close: jest.fn(),
+    reexport: jest.fn(),
+  };
+  expect(
+    requests.receive(
+      { type: 'LOD_MARKS', request: 1 },
+      { exportedObjects: [stale] }
+    )
+  ).toBe(true);
+  expect(stale.close).toHaveBeenCalledTimes(1);
+  expect(stale.fetch).not.toHaveBeenCalled();
+  requests.update([{ layer: 0, level: 2 }]);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(1);
+  requests.resume();
+  await jest.advanceTimersByTimeAsync(100);
+  expect(widget.sendMessage).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(jest.mocked(widget.sendMessage!).mock.calls[1][0])).toEqual(
+    { type: 'LOD_VIEW', request: 2, layers: [{ layer: 0, level: 2 }] }
+  );
+  expect(fail).not.toHaveBeenCalled();
+  requests.close();
+  jest.useRealTimers();
+});

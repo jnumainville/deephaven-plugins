@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useContext, useState } from 'react';
 import type { WidgetPanelProps } from '@deephaven/plugin';
+import { DashboardIdContext } from '@deephaven/dashboard';
 import { WidgetPanel } from '@deephaven/dashboard-core-plugins';
 import type { ViewState } from './chart/ViewState';
 import { parseViewState } from './chart/ViewState';
@@ -25,6 +26,7 @@ export default function SonarPanel({
       'sonarView' in panelState ? panelState.sonarView : undefined
     );
   });
+  const dashboard = useContext(DashboardIdContext) != null;
   const save = useCallback(
     (view: ViewState) => {
       const state = glContainer.getState() ?? {};
@@ -51,7 +53,12 @@ export default function SonarPanel({
         type: metadata?.type ?? 'deephaven.plot.sonar.Figure',
       }}
     >
-      <SonarView fetch={fetch} savedView={initial} saveView={save} />
+      <SonarView
+        fetch={fetch}
+        savedView={initial}
+        saveView={save}
+        dashboard={dashboard}
+      />
     </WidgetPanel>
   );
 }

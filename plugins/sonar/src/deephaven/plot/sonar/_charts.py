@@ -26,6 +26,8 @@ def line(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -87,6 +89,8 @@ def line(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -187,6 +191,8 @@ def line(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,
@@ -215,6 +221,8 @@ def scatter(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -276,6 +284,8 @@ def scatter(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -376,6 +386,8 @@ def scatter(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,
@@ -404,6 +416,8 @@ def bar(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -465,6 +479,8 @@ def bar(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -565,6 +581,8 @@ def bar(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,
@@ -593,6 +611,8 @@ def area(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -654,6 +674,8 @@ def area(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -754,6 +776,8 @@ def area(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,
@@ -785,6 +809,8 @@ def ohlc(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -849,6 +875,8 @@ def ohlc(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -949,6 +977,8 @@ def ohlc(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,
@@ -980,6 +1010,8 @@ def candlestick(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -1044,6 +1076,8 @@ def candlestick(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -1144,6 +1178,8 @@ def candlestick(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,
@@ -1171,6 +1207,8 @@ def histogram(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -1231,6 +1269,8 @@ def histogram(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -1331,6 +1371,8 @@ def histogram(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,
@@ -1359,6 +1401,8 @@ def heatmap(
     style_map: Table | None = None,
     by_style: Sequence[str] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -1420,6 +1464,8 @@ def heatmap(
         style_map: Live Table keyed by by columns with registered style outputs.
         by_style: Automatic group style channels; omitted means color, [] disables.
         hover_data: Extra source columns carried in the existing marks/keys tables.
+        filter_by: Columns dashboard filters, links and sn.view may filter; True means by columns.
+        required_filter_by: Like filter_by, but no data is shown until every column is filtered.
         on_click: Mark-click callback.
         on_hover: Hover-change callback, throttled by the client.
         on_unhover: Callback when the pointer leaves a mark.
@@ -1520,6 +1566,8 @@ def heatmap(
         row_id=row_id,
         axes=axes,
         hover_data=hover_data,
+        filter_by=filter_by,
+        required_filter_by=required_filter_by,
         on_click=on_click,
         on_hover=on_hover,
         on_unhover=on_unhover,

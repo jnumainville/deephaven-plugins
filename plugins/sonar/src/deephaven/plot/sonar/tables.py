@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from collections.abc import Mapping
 from typing import cast
 
@@ -14,7 +14,7 @@ from deephaven.table_factory import merge
 from deephaven.update_graph import auto_locking_ctx
 
 from . import formulas as f
-from .sources import Source
+from .sources import Binding, Imported, Source
 from .spec import Axis, Layer, Spec
 from .calendar import (
     business_expression,
@@ -342,3 +342,34 @@ def build_tables(spec: Spec, sources: Mapping[int, Source]) -> dict[str, Table]:
                 )
             marks.append(_align(table, marks_schema))
         return {"marks": cast(Table, merge(marks)), "keys": cast(Table, keys)}
+
+
+def transport_tables(
+    spec: Spec, bindings: Mapping[int, Binding], sources: Mapping[int, Source]
+) -> dict[str, Table]:
+    """Merge source-backed and imported layers into the two transport tables.
+
+    ``sources`` are the (possibly filtered) source-backed layers to build;
+    imported layers are re-keyed from their original figure's tables.
+    """
+    parts: list[dict[str, Table]] = []
+    if sources:
+        subset = replace(spec, layers=tuple(l for l in spec.layers if l.id in sources))
+        parts.append(build_tables(subset, dict(sources)))
+    for layer in spec.layers:
+        binding = bindings[layer.id]
+        if isinstance(binding, Imported):
+            parts.append(
+                {
+                    name: table.where(f"Layer == {binding.layer}").update_view(
+                        f"Layer={layer.id}"
+                    )
+                    for name, table in binding.tables.items()
+                }
+            )
+    schemas = dict(zip(("marks", "keys"), required_schemas(spec)))
+    with auto_locking_ctx(*(table for part in parts for table in part.values())):
+        return {
+            name: cast(Table, merge([_align(part[name], schema) for part in parts]))
+            for name, schema in schemas.items()
+        }

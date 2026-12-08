@@ -15,6 +15,7 @@ from .styling import normalize_styles
 from .style_channels import STYLE_CHANNELS
 from .group_style_options import group_metadata
 from .interactions import Callback, Handlers, validate_options
+from .filtering import normalize_filter_option
 
 
 def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and discoverable.
@@ -27,6 +28,8 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
     row_id: str | None = None,
     axes: Mapping[str, Axis | dict[str, Json]] | None = None,
     hover_data: Sequence[str] | None = None,
+    filter_by: str | Sequence[str] | bool | None = None,
+    required_filter_by: str | Sequence[str] | bool | None = None,
     on_click: Callback | None = None,
     on_hover: Callback | None = None,
     on_unhover: Callback | None = None,
@@ -44,8 +47,20 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
     Use ``channels={"x": "Ts", "y": "Value"}`` for unambiguous channel names.
     In shorthand, keyword values matching source columns become channels.
     Other JSON options are metadata for later renderer/features.
+    ``filter_by`` and ``required_filter_by`` name source columns that dashboard
+    input filters, linker links and ``sn.view`` may filter; ``True`` selects the
+    ``by``/partition columns. Required columns show no data until filtered.
     """
     source = coerce_source(table, by, columns=columns, row_id=row_id)
+    filter_options = {
+        name: normalize_filter_option(
+            name, value, source.by, list(source.table.definition)
+        )
+        for name, value in (
+            ("filter_by", filter_by),
+            ("required_filter_by", required_filter_by),
+        )
+    }
     if kind == "histogram" and source.table.size == 0 and options.get("range") is None:
         raise SonarError("HISTOGRAM_RANGE_EMPTY", "An empty histogram requires range=")
     mapping = dict(channels or {})
@@ -71,7 +86,9 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
             "on_annotation_click": on_annotation_click,
         }
     )
-    properties: dict[str, Option] = {}
+    properties: dict[str, Option] = {
+        name: list(columns) for name, columns in filter_options.items() if columns
+    }
     if handlers.callbacks:
         properties["events"] = list(handlers.callbacks)
     chart = CHARTS.get(kind)

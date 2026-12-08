@@ -9,6 +9,8 @@ export default function Legend({
   position,
   className,
   searchEnabled,
+  search,
+  setSearch,
   activate,
   highlight,
 }: {
@@ -16,11 +18,12 @@ export default function Legend({
   position: string;
   className?: string;
   searchEnabled?: boolean;
+  search: string;
+  setSearch: (text: string) => void;
   activate: (id: string, isolate: boolean) => void;
   highlight: (id: string | undefined) => void;
 }): JSX.Element {
-  const [search, setSearch] = useState('');
-  const showSearch = searchEnabled ?? items.length > 10;
+  const showSearch = searchEnabled ?? (items.length > 10 || search !== '');
   const query = showSearch ? search : '';
   const [scroll, setScroll] = useState(0);
   const [cell, setCell] = useState({ extent: 32, visible: 8 });
@@ -59,12 +62,12 @@ export default function Legend({
         )
       )
     : 0;
+  useEffect(() => {
+    if (!showSearch && search !== '') setSearch('');
+  }, [showSearch, search, setSearch]);
   const rows = virtual
     ? filtered.slice(start, start + cell.visible + 4)
     : filtered;
-  useEffect(() => {
-    if (!showSearch) setSearch('');
-  }, [showSearch]);
   useEffect(() => {
     setScroll(0);
     if (list.current !== null) {

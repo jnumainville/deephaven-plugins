@@ -56,6 +56,7 @@ export function axisTicks(
   metrics?: TickMetrics
 ): Tick[] {
   const { scale } = axis;
+  if (scale.empty === true) return [];
   const span = scale.max - scale.min;
   const horizontal = axis.dimension === 'x';
   const length = axis.viewport?.[horizontal ? 'width' : 'height'];

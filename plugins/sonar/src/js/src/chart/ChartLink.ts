@@ -4,6 +4,7 @@ import {
   project,
   scaleFraction,
   scaleValue,
+  withDomain,
   type AxisScale,
 } from '../render/AxisScale';
 import { businessValue, wallValue } from '../render/CalendarScale';
@@ -67,11 +68,11 @@ function linkedScale(
   if (!Number.isFinite(span) || Math.fround(0) >= Math.fround(span)) {
     return undefined;
   }
-  return { ...scale, origin: low, min: 0, max: span };
+  return withDomain(scale, low, 0, span);
 }
 
 /** Mirror one received range onto an axis; incompatible axis types keep their view. */
-function applyRange(axis: AxisState, range: LinkedRange): void {
+export function applyRange(axis: AxisState, range: LinkedRange): void {
   if (range === 'auto') {
     SonarRenderer.resetAxis(axis);
     return;

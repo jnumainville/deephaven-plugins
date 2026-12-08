@@ -11,6 +11,8 @@ export interface AxisScale {
   readonly max: number;
   readonly dtype: string;
   readonly calendar?: CalendarScale;
+  /** A placeholder domain: no data and no configured range, so draw no ticks. */
+  readonly empty?: true;
 }
 
 /** Infer temporal/category scales without depending on coordinate orientation. */
@@ -113,7 +115,21 @@ export function makeScale(
     max,
     dtype: channel.dtype,
     ...(calendar === undefined ? {} : { calendar }),
+    ...(extent === undefined && configured === undefined
+      ? { empty: true as const }
+      : {}),
   };
+}
+
+/** Copy a scale onto an explicit domain, which is never a placeholder. */
+export function withDomain(
+  scale: AxisScale,
+  origin: Scalar,
+  min: number,
+  max: number
+): AxisScale {
+  const { empty, ...rest } = scale;
+  return { ...rest, origin, min, max };
 }
 
 /** Move or zoom a domain in transformed space without touching mark buffers. */
@@ -146,7 +162,7 @@ export function navigateScale(
     }
   }
   if (Math.fround(min) >= Math.fround(max)) return scale;
-  return { ...scale, origin, min, max };
+  return withDomain(scale, origin, min, max);
 }
 
 /** Turn transformed tick positions back into exact data values for formatters. */

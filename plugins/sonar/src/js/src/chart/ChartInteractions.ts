@@ -31,6 +31,8 @@ export interface InteractionChrome {
   /** Crosshairs mirrored from a linked figure's pointer; empty while hovering locally. */
   readonly linked: readonly LinkedCrosshair[];
   readonly loading: boolean;
+  /** Legend search text, owned here so a Python view controller can set it. */
+  readonly search: string;
 }
 
 type Model = Pick<SonarModel, 'spec' | 'arena' | 'keys' | 'performance'> &
@@ -63,6 +65,14 @@ export class ChartInteractions {
   private localHighlight?: string;
 
   private highlightSignature = 'null';
+
+  private search = '';
+
+  /** Labels a view controller hid; groups that appear later with these labels start hidden. */
+  private hiddenLabels = new Set<string>();
+
+  /** Legend ids that existed when `hiddenLabels` was last applied. */
+  private labelled = new Set<string>();
 
   constructor(
     private readonly element: HTMLDivElement,
@@ -156,6 +166,10 @@ export class ChartInteractions {
       slot => this.queries?.hit(slot),
       this.format()
     );
+    if (this.hideNewLabels(renderer)) {
+      this.generation += 1;
+      this.invalidate();
+    }
     this.updateHighlight();
     this.emit();
     this.schedule();
@@ -172,6 +186,7 @@ export class ChartInteractions {
           ? this.link?.crosshairs(width, height) ?? []
           : [],
       loading: this.queries?.loading ?? false,
+      search: this.search,
     };
     const signature = JSON.stringify(chrome);
     if (signature === this.signature) return;
@@ -227,6 +242,57 @@ export class ChartInteractions {
         );
       }
     }
+  }
+
+  /** Legend search text currently applied. */
+  get searchText(): string {
+    return this.search;
+  }
+
+  /** Labels of the legend groups currently hidden. */
+  hiddenLabelList(): string[] {
+    const renderer = this.renderer();
+    if (renderer === undefined) return [];
+    return this.items
+      .filter(item => renderer.hidden.has(item.id))
+      .map(item => item.label);
+  }
+
+  /** Set the legend search text, from the search box or a view controller. */
+  setSearch(text: string): void {
+    if (text === this.search) return;
+    this.search = text;
+    this.emit();
+    this.viewChanged();
+  }
+
+  /** Hide exactly the legend groups labelled in `labels`, including ones that appear later. */
+  setHiddenLabels(labels: readonly string[]): void {
+    const renderer = this.renderer();
+    if (renderer === undefined) return;
+    this.hiddenLabels = new Set(labels);
+    this.labelled = new Set();
+    renderer.hidden.clear();
+    this.hideNewLabels(renderer);
+    this.generation += 1;
+    this.invalidate();
+    this.viewChanged();
+  }
+
+  /** Hide controller-hidden labels on groups not seen since they were set; true if any. */
+  private hideNewLabels(renderer: SonarRenderer): boolean {
+    if (this.hiddenLabels.size === 0) return false;
+    let changed = false;
+    for (const item of this.items) {
+      if (!this.labelled.has(item.id)) {
+        this.labelled.add(item.id);
+        if (this.hiddenLabels.has(item.label)) {
+          renderer.hidden.add(item.id);
+          changed = true;
+        }
+      }
+    }
+    return changed;
   }
 
   highlight(id: string | undefined): void {

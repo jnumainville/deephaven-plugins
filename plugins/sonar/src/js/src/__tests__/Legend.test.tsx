@@ -1,6 +1,16 @@
+import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import Legend from '../chart/Legend';
 import { legendLines } from '../chart/useLegendSizing';
+
+/** Hold legend search text the way the chart's interaction state does. */
+function SearchableLegend(
+  props: Omit<Parameters<typeof Legend>[0], 'search' | 'setSearch'>
+): JSX.Element {
+  const [search, setSearch] = useState('');
+  // eslint-disable-next-line react/jsx-props-no-spreading
+  return <Legend {...props} search={search} setSearch={setSearch} />;
+}
 
 it('wraps long labels at words and truncates only after two measured lines', () => {
   const measure = (text: string): number => text.length * 8;
@@ -52,7 +62,7 @@ it('virtualizes 500 groups, searches and separates toggle/isolate/keyboard activ
     stats: { last: '3' },
   }));
   const { unmount } = render(
-    <Legend
+    <SearchableLegend
       items={items}
       position="right"
       activate={activate}
@@ -89,7 +99,7 @@ it('does not lose quick clicks on different traces', () => {
     stats: {},
   }));
   const { unmount } = render(
-    <Legend
+    <SearchableLegend
       items={items}
       position="right"
       activate={activate}
@@ -124,7 +134,7 @@ it('allows explicit search opt-in/out and clears filters when disabled', () => {
     highlight: jest.fn(),
   };
   const legend = (count: number, searchEnabled?: boolean): JSX.Element => (
-    <Legend
+    <SearchableLegend
       position={props.position}
       activate={props.activate}
       highlight={props.highlight}
@@ -158,7 +168,7 @@ it('shares docked headers across sparse statistics without changing horizontal c
     stats: Object.fromEntries([i === 0 ? ['last', '12'] : ['count', '4']]),
   }));
   const legend = (position: string): JSX.Element => (
-    <Legend
+    <SearchableLegend
       items={items}
       position={position}
       activate={jest.fn()}

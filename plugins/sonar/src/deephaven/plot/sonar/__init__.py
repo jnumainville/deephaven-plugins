@@ -17,11 +17,13 @@ from .errors import SonarError
 from .figure import Figure, from_spec
 from .linking import link
 from .spec import Axis, axis, schema
+from .view import View, view
 
 __all__ = [
     "Axis",
     "Figure",
     "SonarError",
+    "View",
     "area",
     "annotations",
     "band",
@@ -44,5 +46,6 @@ __all__ = [
     "schema",
     "stack",
     "text",
+    "view",
     "vline",
 ]

@@ -229,6 +229,10 @@ export default function SonarChart({
                     : 'right'
                 }
                 className={chromeClass('legend')}
+                search={interaction.search}
+                setSearch={text =>
+                  controller.current?.interactions.setSearch(text)
+                }
                 activate={(id, isolate) => {
                   controller.current?.interactions.legend(id, isolate);
                 }}

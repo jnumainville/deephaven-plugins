@@ -8,20 +8,19 @@ from threading import RLock
 from typing import cast
 
 from deephaven.table import Table
-from deephaven.table_factory import merge
-from deephaven.update_graph import auto_locking_ctx
 
 from .errors import Json, SonarError
 from .pipeline import Option, resolve_channels, resolve_axis
 from .sources import Binding, Imported, Resources, Source
 from .spec import Axis, Layer, Spec, from_dict, to_dict
-from .tables import _align, build_tables, required_schemas, table_schema
+from .tables import required_schemas, table_schema, transport_tables
 from .styling import normalize_styles
 from .style_channels import STYLE_CHANNELS
 from .group_style_options import group_metadata, normalize_group_options
 from .interactions import Handlers, validate_options
 from .calendar import calendar_signature
 from .lod import algorithm
+from .filtering import FilterColumn, figure_filters, filter_sources
 
 Selector = int | str | Callable[[Layer], bool] | None
 
@@ -51,6 +50,7 @@ class Figure:
         self._bindings = dict(bindings)
         self._validate_bindings(self._spec)
         validate_options(self._spec.options)
+        self._filters = figure_filters(self._spec, self._bindings)
         self._handlers = dict(handlers or {})
         self._resources = Resources()
         self._tables: dict[str, Table] | None = None
@@ -72,9 +72,11 @@ class Figure:
             raise SonarError(
                 "INVALID_SPEC", "Replacement spec references unavailable layers"
             )
+        filter_columns = figure_filters(replacement, self._bindings)
         with self._lock:
             self._ensure_open()
             self._spec = replacement
+            self._filters = filter_columns
             self._tables = None
 
     def _validate_bindings(self, spec: Spec) -> None:
@@ -101,34 +103,34 @@ class Figure:
                     self._tables = self._materialize()
             return dict(self._tables)
 
-    def _materialize(self) -> dict[str, Table]:
-        """Merge source-backed and imported layers into the two-table boundary."""
-        sources = {i: b for i, b in self._bindings.items() if isinstance(b, Source)}
+    @property
+    def filters(self) -> tuple[FilterColumn, ...]:
+        """Columns this figure accepts dashboard, linker or view-controller filters on."""
+        return self._filters
+
+    def filtered_tables(self, values: Mapping[str, Json]) -> dict[str, Table]:
+        """Build marks and keys from sources filtered by ``values``.
+
+        The caller owns the result and must open a liveness scope around this
+        call; the shared unfiltered tables are not touched.
+        """
+        with self._lock:
+            self._ensure_open()
+            return self._materialize(values)
+
+    def _materialize(
+        self, values: Mapping[str, Json] | None = None
+    ) -> dict[str, Table]:
+        """Merge layers into the two transport tables, filtered by ``values`` if given."""
         active = {l.id for l in self._spec.layers}
-        sources = {i: s for i, s in sources.items() if i in active}
-        parts: list[dict[str, Table]] = []
-        if sources:
-            subset = replace(
-                self._spec,
-                layers=tuple(l for l in self._spec.layers if l.id in sources),
-            )
-            parts.append(build_tables(subset, sources))
-        for layer in self._spec.layers:
-            binding = self._bindings[layer.id]
-            if isinstance(binding, Imported):
-                part = {
-                    name: table.where(f"Layer == {binding.layer}").update_view(
-                        f"Layer={layer.id}"
-                    )
-                    for name, table in binding.tables.items()
-                }
-                parts.append(part)
-        schemas = dict(zip(("marks", "keys"), required_schemas(self._spec)))
-        with auto_locking_ctx(*(table for part in parts for table in part.values())):
-            return {
-                name: cast(Table, merge([_align(part[name], schema) for part in parts]))
-                for name, schema in schemas.items()
-            }
+        sources = {
+            i: b
+            for i, b in self._bindings.items()
+            if isinstance(b, Source) and i in active
+        }
+        if values is not None:
+            sources = filter_sources(self._spec, sources, self._filters, values)
+        return transport_tables(self._spec, self._bindings, sources)
 
     def close(self) -> None:
         """Idempotently release this value's exports and source references."""

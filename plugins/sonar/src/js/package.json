@@ -21,6 +21,7 @@
     "test:renderer": "playwright test --config playwright.renderer.config.ts"
   },
   "dependencies": {
+    "@deephaven/dashboard": "^1.30.0",
     "@deephaven/dashboard-core-plugins": "^1.31.0",
     "@deephaven/icons": "^1.2.0",
     "@deephaven/jsapi-bootstrap": "^1.30.0",

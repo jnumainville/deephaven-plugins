@@ -140,6 +140,8 @@ export function interactionScene(
                 : 'right'
             }
             className="custom-legend"
+            search={interaction.search}
+            setSearch={text => controller.interactions.setSearch(text)}
             activate={(id, isolate) => {
               controller.interactions.legend(id, isolate);
             }}

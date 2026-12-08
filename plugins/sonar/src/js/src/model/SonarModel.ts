@@ -15,6 +15,13 @@ import { PerformanceMonitor } from './PerformanceMonitor';
 import { EventRequests } from './EventRequests';
 import { LodRequests, type LodChoice } from './LodRequests';
 import { isTable } from '../transport/jsapi/JsApiEvents';
+import { swapTables } from './TableSwap';
+import {
+  parseFilterState,
+  parseViewAction,
+  type FilterState,
+  type ViewAction,
+} from './ViewMessages';
 
 type SourceFactory = (
   table: TableHandle,
@@ -29,8 +36,18 @@ export interface ModelState {
   readonly error?: Error;
 }
 
+/** The validated initial FIGURE message. */
+interface Envelope {
+  readonly spec: Spec;
+  readonly marks: number;
+  readonly keys: number;
+  readonly filters: FilterState;
+  /** Whether the server object is a Python view controller. */
+  readonly view: boolean;
+}
+
 /** Read the initial figure envelope without trusting arbitrary JSON or export indexes. */
-function envelope(value: unknown): { spec: Spec; marks: number; keys: number } {
+function envelope(value: unknown): Envelope {
   if (
     typeof value !== 'object' ||
     value === null ||
@@ -59,7 +76,14 @@ function envelope(value: unknown): { spec: Spec; marks: number; keys: number } {
   ) {
     throw new Error('INVALID_MESSAGE: invalid table reference indexes');
   }
-  return { spec: validateSpec(value.spec), marks, keys };
+  const message = value as Record<string, unknown>;
+  return {
+    spec: validateSpec(value.spec),
+    marks,
+    keys,
+    filters: parseFilterState(message),
+    view: message.view === true,
+  };
 }
 
 /** Own exactly two active data sources and one widget stream, with no DOM dependency. */
@@ -95,6 +119,63 @@ export class SonarModel {
   readonly events: EventRequests;
 
   private readonly lod: LodRequests;
+
+  /** Filter columns, missing required values and the last filter error. */
+  filters: FilterState = { columns: [], missing: [] };
+
+  /** Whether a Python view controller drives this figure (enables VIEW_CHANGE reports). */
+  controlled = false;
+
+  private readonly filterListeners = new Set<(state: FilterState) => void>();
+
+  private sentFilters = '{}';
+
+  private readonly viewActions: ViewAction[] = [];
+
+  private viewListener?: (action: ViewAction) => void;
+
+  private tableSwap?: AbortController;
+
+  /** Viewport marks handles still feeding the old marks source during a swap. */
+  private readonly retired: TableHandle[] = [];
+
+  /** Observe filter metadata and gating; called immediately with the current state. */
+  subscribeFilters(listener: (state: FilterState) => void): () => void {
+    this.filterListeners.add(listener);
+    listener(this.filters);
+    return () => this.filterListeners.delete(listener);
+  }
+
+  /** Send the complete client filter values; repeated identical sets are not resent. */
+  setFilters(values: Readonly<Record<string, string | null>>): void {
+    const message = JSON.stringify(values, Object.keys(values).sort());
+    if (this.disposed || message === this.sentFilters) return;
+    this.sentFilters = message;
+    this.widget.sendMessage?.(
+      JSON.stringify({ type: 'FILTER', filters: values })
+    );
+  }
+
+  /** Report a settled client view to the Python view controller. */
+  sendViewChange(change: {
+    origin: 'user' | 'api';
+    revision: number;
+    state: unknown;
+  }): void {
+    if (this.disposed || !this.controlled) return;
+    this.widget.sendMessage?.(
+      JSON.stringify({ type: 'VIEW_CHANGE', ...change })
+    );
+  }
+
+  /** Consume view-controller actions; queued actions are delivered immediately. */
+  onViewAction(listener: (action: ViewAction) => void): () => void {
+    this.viewListener = listener;
+    this.viewActions.splice(0).forEach(action => listener(action));
+    return () => {
+      if (this.viewListener === listener) this.viewListener = undefined;
+    };
+  }
 
   /** Observe refinement separately from table updates so status does not rebuild geometry. */
   subscribeLod(listener: (loading: boolean) => void): () => void {
@@ -186,6 +267,8 @@ export class SonarModel {
         throw new Error('INVALID_MESSAGE: expected exactly two Table exports');
       }
       this.spec = message.spec;
+      this.controlled = message.view;
+      this.setFilterState(message.filters);
       this.arena = new MarkArena(message.spec);
       this.performance.markStartup('spec_ready');
       this.cleanup.push(
@@ -198,6 +281,7 @@ export class SonarModel {
             try {
               const value: unknown = JSON.parse(detail.getDataAsString());
               if (this.lod.receive(value, detail)) return;
+              if (this.receiveControl(value, detail)) return;
               detail.exportedObjects.forEach(reference => reference.close());
               if (this.events.receive(value)) {
                 return;
@@ -336,6 +420,118 @@ export class SonarModel {
     });
   }
 
+  /** Handle filter and view-controller messages; returns false for other types. */
+  private receiveControl(
+    value: unknown,
+    detail: Pick<dh.WidgetMessageDetails, 'exportedObjects'>
+  ): boolean {
+    if (typeof value !== 'object' || value === null || !('type' in value)) {
+      return false;
+    }
+    const message = value as Record<string, unknown>;
+    if (message.type === 'TABLES') {
+      const { missing } = parseFilterState({ missing: message.missing });
+      this.setFilterState({ columns: this.filters.columns, missing });
+      this.replaceTables(detail).catch(reason => {
+        if (
+          !(reason instanceof Error && reason.message === 'TABLE_SWAP_ABORTED')
+        ) {
+          this.fail(
+            reason instanceof Error ? reason : new Error(String(reason))
+          );
+        }
+      });
+      return true;
+    }
+    if (message.type === 'FILTER_ERROR') {
+      detail.exportedObjects.forEach(reference => reference.close());
+      this.sentFilters = '';
+      this.setFilterState({
+        ...this.filters,
+        error: String(message.message ?? 'Invalid filter'),
+      });
+      return true;
+    }
+    if (message.type === 'VIEW_ACTION') {
+      detail.exportedObjects.forEach(reference => reference.close());
+      const action = parseViewAction(message);
+      if (this.viewListener !== undefined) this.viewListener(action);
+      else this.viewActions.push(action);
+      return true;
+    }
+    return false;
+  }
+
+  /** Publish filter metadata changes to subscribers. */
+  private setFilterState(state: FilterState): void {
+    this.filters = state;
+    this.filterListeners.forEach(listener => listener(state));
+  }
+
+  /**
+   * Install a filtered marks/keys pair pushed by the server.
+   *
+   * Pending viewport requests are discarded, both new tables are subscribed
+   * together, and the old tables close only after the new snapshots applied.
+   */
+  private async replaceTables(
+    detail: Pick<dh.WidgetMessageDetails, 'exportedObjects'>
+  ): Promise<void> {
+    const references = detail.exportedObjects;
+    this.tableSwap?.abort();
+    const swap = new AbortController();
+    this.tableSwap = swap;
+    const retiredLod = this.lod.reset();
+    if (retiredLod !== undefined) this.retired.push(retiredLod);
+    if (references.length !== 2 || references.some(r => r.type !== 'Table')) {
+      references.forEach(reference => reference.close());
+      throw new Error('INVALID_MESSAGE: TABLES expects two Table exports');
+    }
+    const fetched = await Promise.all(references.map(r => r.fetch()));
+    const [marks, keys] = fetched;
+    if (
+      !isTable(marks) ||
+      !isTable(keys) ||
+      swap.signal.aborted ||
+      this.disposed
+    ) {
+      fetched.forEach(table => {
+        if (isTable(table)) table.close();
+      });
+      if (swap.signal.aborted || this.disposed) {
+        throw new Error('TABLE_SWAP_ABORTED');
+      }
+      throw new Error('INVALID_TABLE_EXPORT: expected JS API Tables');
+    }
+    const sources = {
+      marks: this.makeSource(marks, 'marks'),
+      keys: this.makeSource(keys, 'keys'),
+    };
+    try {
+      await swapTables(
+        sources,
+        (name, update) => this.apply(name, update),
+        error => this.fail(error),
+        swap.signal
+      );
+    } catch (error) {
+      marks.close();
+      keys.close();
+      throw error;
+    }
+    this.sources.get('marks')?.close();
+    this.sources.get('keys')?.close();
+    this.sources.set('marks', sources.marks);
+    this.sources.set('keys', sources.keys);
+    this.tables.forEach(table => table.close());
+    this.tables.clear();
+    this.tables.add(marks);
+    this.tables.add(keys);
+    this.retired.splice(0).forEach(table => table.close());
+    if (this.tableSwap === swap) this.tableSwap = undefined;
+    this.lod.resume();
+  }
+
   /** Close listeners, pending swaps, subscriptions, tables, then the widget, exactly once. */
   close(): void {
     this.events.close();
@@ -412,6 +608,9 @@ export class SonarModel {
   /** Tear down transport ownership without closing the server's shared Python figure. */
   private dispose(): void {
     this.disposed = true;
+    this.tableSwap?.abort();
+    this.filterListeners.clear();
+    this.viewListener = undefined;
     this.lod.close();
     this.cleanup.forEach(remove => remove());
     this.cleanup.length = 0;
@@ -422,6 +621,7 @@ export class SonarModel {
     this.sources.clear();
     this.tables.forEach(table => table.close());
     this.tables.clear();
+    this.retired.splice(0).forEach(table => table.close());
     this.widget.close();
   }
 

@@ -618,6 +618,79 @@ there drives linked figures (they show as paused). Linking is browser-only and
 adds no tables or server traffic. Selection/visibility sync are not implemented
 yet and raise `UNSUPPORTED_OPTION`.
 
+### Filtering
+
+`filter_by` names source columns that dashboard input filters and linker links
+may filter. With `required_filter_by`, the figure shows nothing (and the engine
+computes nothing) until every required column has a value. `True` selects the
+`by` columns.
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+trades = time_table("PT0.1s").update(
+    [
+        "Sym=ii % 3 == 0 ? `AAPL` : ii % 3 == 1 ? `MSFT` : `GOOG`",
+        "Px=100 + sin(ii / 10.0) + (ii % 3) * 5",
+    ]
+)
+
+by_symbol = sn.line(trades, x="Timestamp", y="Px", by="Sym", required_filter_by="Sym")
+symbols = trades.select_distinct("Sym")
+```
+
+In a dashboard, add an input filter on `Sym`, or use the Linker to link the
+`symbols` table's `Sym` column to the figure. While the linker is picking, the
+figure shows a button per filterable column to end the link on. Double-click a
+row in the source table to send its value. Linked values
+override input filters on the same column; removing the link falls back to the
+input filter. A value that does not parse for the column type shows the error
+over the chart. While no rows match, axes without a configured `range` draw no
+ticks rather than a placeholder domain.
+
+Each filter change rebuilds that client's `marks` and `keys` tables on the
+server; the client swaps both only after their snapshots arrive, so it keeps
+showing the previous data meanwhile. Other clients and the shared unfiltered
+figure are unaffected. With LOD, the level layout comes from the unfiltered
+source so the chart contract is stable. Unlike Deephaven Plotly Express,
+filter columns are not automatically added as `by` partitions.
+
+### View control
+
+`sn.view(figure)` drives a figure's view from Python. Display the view instead
+of the figure; each method applies to every client currently showing it and is
+replayed to clients that open it later. Each client then keeps its own view
+as its user interacts.
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+ticks = time_table("PT0.1s").update(
+    [
+        "Sym=ii % 2 == 0 ? `AAPL` : `MSFT`",
+        "Px=100 + sin(ii / 10.0) + (ii % 2) * 5",
+    ]
+)
+
+changes = []
+prices = sn.view(
+    sn.line(ticks, x="Timestamp", y="Px", by="Sym", filter_by="Sym"),
+    on_change=changes.append,
+)
+```
+
+Then, for example: `prices.set_range("y", (98, 104))`, `prices.set_range("y",
+None)` (autorange), `prices.pause()`, `prices.follow(window="5m")`,
+`prices.set_hidden(["MSFT"])`, `prices.search("AA")`, `prices.reset()`, and
+`prices.set_filters({"Sym": "AAPL"})`. View filters override dashboard values
+for the same columns. `on_change` receives
+`{"client", "origin", "revision", "state"}` shortly after a client's view
+settles, where `state` holds per-pane axis `ranges`, `following`, `hidden`
+labels and `search`. `origin` is `"api"` for changes caused by the view's own
+methods and `"user"` otherwise. No `deephaven.ui` is involved.
+
 Window buttons preserve y by default. Opt into visible-delivered-endpoint fitting
 with `x_axis=sn.axis(fit_y_on_window=True, range_buttons=[...])`.
 Explicit fixed y ranges are preserved. This fits the currently delivered detail,

@@ -2,7 +2,7 @@
 import type { dh } from '@deephaven/jsapi-types';
 import { axisTicks, tickFormatter } from '../chart/ticks';
 import type { ChartAxis } from '../render/SonarRenderer';
-import { makeScale } from '../render/AxisScale';
+import { makeScale, navigateScale } from '../render/AxisScale';
 import { spec } from './fixtures';
 
 /** Build a numeric axis without importing any browser-side chart component. */
@@ -176,4 +176,17 @@ it('treats LocalDate and LocalTime as wall values and samples category labels', 
   expect(axisTicks(categorical, format).map(tick => tick.label)).toEqual(
     categories
   );
+});
+
+it('draws no ticks for a data-free axis until data or an explicit range exists', () => {
+  const channel = spec().layers[0].channels.y;
+  const linear = { type: 'linear' as const, side: null, options: {} };
+  const empty = makeScale(linear, channel);
+  expect(axisTicks({ ...axis(), scale: empty }, () => '')).toEqual([]);
+  expect(makeScale(linear, channel, [0, 100]).empty).toBeUndefined();
+  expect(
+    makeScale({ ...linear, options: { range: [0, 5] } }, channel).empty
+  ).toBeUndefined();
+  // Navigating gives the axis an explicit domain.
+  expect(navigateScale(empty, 0.5, 0.5).empty).toBeUndefined();
 });

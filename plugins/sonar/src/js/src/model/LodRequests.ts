@@ -44,6 +44,15 @@ export class LodRequests {
 
   private closed = false;
 
+  /** Requests up to this id belong to replaced tables; their replies are dropped. */
+  private discardUpTo = 0;
+
+  /** Bumped by `reset` so in-flight installs for replaced tables retire themselves. */
+  private generation = 0;
+
+  /** True between `reset` and `resume`, while new figure tables are installing. */
+  private suspended = false;
+
   private timer?: ReturnType<typeof setTimeout>;
 
   private timeout?: ReturnType<typeof setTimeout>;
@@ -100,6 +109,7 @@ export class LodRequests {
     this.latest = { signature, layers };
     if (
       this.closed ||
+      this.suspended ||
       this.navigating ||
       this.pending ||
       this.timer !== undefined ||
@@ -115,7 +125,14 @@ export class LodRequests {
 
   /** Send only one compound view and wait for its first marks snapshot before another. */
   private send(): void {
-    if (this.closed || this.pending || this.latest === undefined) return;
+    if (
+      this.closed ||
+      this.suspended ||
+      this.pending ||
+      this.latest === undefined
+    ) {
+      return;
+    }
     if (this.latest.signature === this.installed) {
       this.setLoading(false);
       return;
@@ -159,7 +176,12 @@ export class LodRequests {
     ) {
       return false;
     }
-    if (this.closed) {
+    if (
+      this.closed ||
+      ('request' in value &&
+        typeof value.request === 'number' &&
+        value.request <= this.discardUpTo)
+    ) {
       detail.exportedObjects.forEach(reference => reference.close());
       return true;
     }
@@ -233,6 +255,7 @@ export class LodRequests {
   private async install(
     detail: Pick<dh.WidgetMessageDetails, 'exportedObjects'>
   ): Promise<void> {
+    const { generation } = this;
     const table: unknown = await detail.exportedObjects[0].fetch();
     if (!isTable(table)) {
       if (
@@ -246,7 +269,7 @@ export class LodRequests {
       throw new Error('INVALID_LOD_RESPONSE: expected native table');
     }
     const handle = table;
-    if (this.closed) {
+    if (this.closed || generation !== this.generation) {
       handle.close();
       return;
     }
@@ -267,12 +290,14 @@ export class LodRequests {
       this.finish(false);
       return;
     }
+    const { generation } = this;
     const replacement = new AbortController();
     this.replacement = replacement;
     try {
       await this.replace(this.source(handle), replacement.signal);
     } catch (reason) {
       handle.close();
+      if (generation !== this.generation) return;
       if (replacement.signal.aborted) {
         this.finish(false);
         return;
@@ -281,13 +306,47 @@ export class LodRequests {
     } finally {
       if (this.replacement === replacement) this.replacement = undefined;
     }
-    if (this.closed) {
+    if (this.closed || generation !== this.generation) {
       handle.close();
       return;
     }
     this.table?.close();
     this.table = handle;
     this.finish(true);
+  }
+
+  /**
+   * Forget every request for the figure's previous tables before new ones install.
+   *
+   * Returns the current viewport marks handle, which the caller closes once the
+   * replacement marks are subscribed. Requests stay suspended until `resume`.
+   */
+  reset(): TableHandle | undefined {
+    this.generation += 1;
+    this.suspended = true;
+    this.discardUpTo = this.request;
+    clearTimeout(this.timer);
+    clearTimeout(this.timeout);
+    this.timer = undefined;
+    this.replacement?.abort();
+    this.response?.exportedObjects.forEach(reference => reference.close());
+    this.response = undefined;
+    this.fetched?.close();
+    this.fetched = undefined;
+    this.pending = false;
+    this.installing = false;
+    this.installed = '';
+    this.requested = '';
+    const retired = this.table;
+    this.table = undefined;
+    this.setLoading(false);
+    return retired;
+  }
+
+  /** Re-request the latest viewport against the newly installed tables. */
+  resume(): void {
+    this.suspended = false;
+    if (this.latest !== undefined) this.update(this.latest.layers);
   }
 
   /** Stop timers and close only the current replacement handle, not shared figure tables. */

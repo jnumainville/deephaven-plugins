@@ -185,8 +185,9 @@ export function axisRanges(
   pane?: string
 ): Record<string, (number | string)[]> {
   return Object.fromEntries(
-    [...(pane === undefined ? renderer.axes : renderer.axesForPane(pane))].map(
-      ([id, axis]) => {
+    [...(pane === undefined ? renderer.axes : renderer.axesForPane(pane))]
+      .filter(([, axis]) => (axis.manual ?? axis.automatic).empty !== true)
+      .map(([id, axis]) => {
         const scale = axis.manual ?? axis.automatic;
         return [
           id,
@@ -197,7 +198,6 @@ export function axisRanges(
             }
           ),
         ];
-      }
-    )
+      })
   );
 }

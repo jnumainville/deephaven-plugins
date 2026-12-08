@@ -1,6 +1,7 @@
 """Own a connection's lazy engine pyramid and bounded viewport table replacements."""
 
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import replace
 import math
 from typing import cast
@@ -21,8 +22,18 @@ from .tables import _align, table_schema, required_schemas
 class LodPyramid:
     """Share raw engine tables; retain only a small LRU of requested derived levels."""
 
-    def __init__(self, spec: Spec, tables: dict[str, Table]) -> None:
-        """Build live summaries before exporting any marks; never read raw rows in Python."""
+    def __init__(
+        self,
+        spec: Spec,
+        tables: dict[str, Table],
+        configs: Mapping[int, LodConfig] | None = None,
+    ) -> None:
+        """Build live summaries before exporting any marks; never read raw rows in Python.
+
+        ``configs`` reuses another pyramid's level layout, so a filtered view keeps
+        the spec its client already received instead of re-deriving levels from
+        the filtered data.
+        """
         self.resources = Resources()
         self.raw: dict[int, Table] = {}
         self.ordered: dict[int, Table] = {}
@@ -66,7 +77,11 @@ class LodPyramid:
                     span = (
                         float(high - low) if low is not None and high is not None else 0
                     )
-                    self.configs[layer.id] = config(layer, span, int(record["Count"]))
+                    self.configs[layer.id] = (
+                        configs[layer.id]
+                        if configs is not None
+                        else config(layer, span, int(record["Count"]))
+                    )
                 self.raw[layer.id] = raw
             keys_schema = table_schema(tables["keys"])
             self.keys = cast(

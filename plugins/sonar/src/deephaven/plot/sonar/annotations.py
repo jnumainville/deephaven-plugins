@@ -214,6 +214,8 @@ def _table_mark(  # noqa: PLR0913 -- One explicit boundary forwards standard mar
         axes=None,
         channels=channels,
         hover_data=hover_data,
+        filter_by=None,
+        required_filter_by=None,
         on_click=None,
         on_hover=None,
         on_unhover=None,
