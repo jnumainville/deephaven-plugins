@@ -8,6 +8,7 @@ import type { ChartNavigation } from './ChartNavigation';
 import type { TickFormatter } from './ChartController';
 import { HoverQueries } from './HoverQueries';
 import type { HitResult } from './HitValues';
+import type { ChartLink, LinkedCrosshair } from './ChartLink';
 
 export interface LegendItem {
   readonly id: string;
@@ -27,6 +28,8 @@ export interface InteractionChrome {
   readonly items: readonly LegendItem[];
   readonly hits: readonly HitResult[];
   readonly pointer?: { x: number; y: number; pane?: string };
+  /** Crosshairs mirrored from a linked figure's pointer; empty while hovering locally. */
+  readonly linked: readonly LinkedCrosshair[];
   readonly loading: boolean;
 }
 
@@ -57,6 +60,10 @@ export class ChartInteractions {
 
   private pressed?: { x: number; y: number };
 
+  private localHighlight?: string;
+
+  private highlightSignature = 'null';
+
   constructor(
     private readonly element: HTMLDivElement,
     private readonly model: Model,
@@ -68,7 +75,8 @@ export class ChartInteractions {
     private readonly invalidate: () => void,
     private readonly publish: (chrome: InteractionChrome) => void,
     private readonly error: (reason: Error) => void,
-    private readonly viewChanged: () => void = () => undefined
+    private readonly viewChanged: () => void = () => undefined,
+    private readonly link?: ChartLink
   ) {
     if (model.arena === undefined) return;
     const options = model.spec?.options ?? {};
@@ -148,15 +156,21 @@ export class ChartInteractions {
       slot => this.queries?.hit(slot),
       this.format()
     );
+    this.updateHighlight();
     this.emit();
     this.schedule();
   }
 
   private emit(): void {
+    const [width, height] = this.size();
     const chrome = {
       items: this.items,
       hits: this.hits,
       pointer: this.pointer,
+      linked:
+        this.pointer === undefined
+          ? this.link?.crosshairs(width, height) ?? []
+          : [],
       loading: this.queries?.loading ?? false,
     };
     const signature = JSON.stringify(chrome);
@@ -216,10 +230,33 @@ export class ChartInteractions {
   }
 
   highlight(id: string | undefined): void {
+    this.localHighlight =
+      this.model.spec?.options.legend_highlight === false ? undefined : id;
+    this.updateHighlight();
+  }
+
+  /** A local legend hover wins; otherwise emphasize the group hovered in a linked figure. */
+  private updateHighlight(): void {
     const renderer = this.renderer();
     if (renderer === undefined) return;
-    renderer.highlighted =
-      this.model.spec?.options.legend_highlight === false ? undefined : id;
+    const group = this.link?.hover?.group;
+    let ids: string[] | undefined;
+    if (this.localHighlight !== undefined) ids = [this.localHighlight];
+    else if (group !== undefined) {
+      ids = this.items
+        .filter(
+          item =>
+            Object.keys(item.group).length > 0 &&
+            Object.entries(item.group).every(
+              ([column, value]) => group[column] === value
+            )
+        )
+        .map(item => item.id);
+    }
+    const signature = JSON.stringify(ids ?? null);
+    if (signature === this.highlightSignature) return;
+    this.highlightSignature = signature;
+    renderer.highlighted = ids === undefined ? undefined : new Set(ids);
     this.invalidate();
   }
 
@@ -322,6 +359,12 @@ export class ChartInteractions {
       const previous = this.hits[0];
       this.hits = hits;
       this.pointer = pointer;
+      this.link?.pointer(
+        point.pane,
+        point.x,
+        point.y,
+        mode === 'x' || mode === 'x_unified' ? undefined : hits[0]?.group
+      );
       const next = hits[0];
       if (previous?.row !== next?.row || previous?.layer !== next?.layer) {
         if (previous !== undefined) {
@@ -346,6 +389,7 @@ export class ChartInteractions {
     const previous = this.hits[0];
     this.hits = [];
     this.pointer = undefined;
+    this.link?.clearPointer();
     this.emit();
     if (previous !== undefined) {
       this.event('on_unhover', previous.layer, null).catch(reason =>

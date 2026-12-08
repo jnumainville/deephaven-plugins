@@ -52,9 +52,12 @@ class ContractTest(unittest.TestCase):
             [
                 string_col("A", [None, "null", "", "a:b", "a", ""]),
                 string_col("B", ["", "", "", "c", "b:c", None]),
+                long_col("X", [0, 1, 2, 3, 4, 5]),
             ]
         )
-        figure = sn.mark(source, "text", channels={"text": "A"}, by=["A", "B"])
+        figure = sn.mark(
+            source, "text", channels={"x": "X", "y": "X", "text": "A"}, by=["A", "B"]
+        )
         groups = [r for r in rows(figure.tables["keys"]) if r["Kind"] == 0]
         self.assertEqual(6, len(groups))
         self.assertEqual(6, len({r["Id"] for r in groups}))

@@ -19,6 +19,8 @@ import { renderCadence } from './RenderCadence';
 import type { ViewState } from './ViewState';
 import { exportPng } from './exportPng';
 import { lodChoices } from '../render/LodSelection';
+import { parseLink } from '../link/LinkBus';
+import { ChartLink } from './ChartLink';
 
 export type TickFormatter = (axis: ChartAxis, value: Scalar) => string;
 
@@ -79,6 +81,8 @@ export class ChartController {
 
   private readonly chromeLayout: ChromeLayout;
 
+  private readonly link?: ChartLink;
+
   /** Take ownership of one chart surface, not the shared model or GPU device. */
   constructor(
     private readonly element: HTMLDivElement,
@@ -137,6 +141,16 @@ export class ChartController {
         this.invalidate();
       }
     );
+    const linkOptions = parseLink(model.spec?.options.link);
+    if (linkOptions !== undefined) {
+      this.link = new ChartLink(
+        linkOptions,
+        model.spec?.panes.map(pane => pane.id) ?? [],
+        () => this.renderer,
+        this.invalidate,
+        () => this.controls.changed(true, false)
+      );
+    }
     this.controls = new ChartViewControls(
       element,
       model,
@@ -148,7 +162,8 @@ export class ChartController {
       },
       error => this.errors.report(error),
       saveView,
-      savedView
+      savedView,
+      () => this.link?.lead()
     );
     this.interactions = new ChartInteractions(
       element,
@@ -161,7 +176,8 @@ export class ChartController {
       this.invalidate,
       onInteraction,
       error => this.errors.report(error),
-      () => this.controls.changed(false)
+      () => this.controls.changed(false),
+      this.link
     );
     const observer = new ResizeObserver(entries => {
       const rect = entries[0]?.contentRect;
@@ -320,6 +336,7 @@ export class ChartController {
         monitor.record('sync_upload', performance.now() - syncAt);
         this.dataDirty = false;
       }
+      this.link?.frame();
       const ratio = window.devicePixelRatio || 1;
       this.model.updateLod?.(
         lodChoices(this.renderer, this.width, this.height)
@@ -499,5 +516,6 @@ export class ChartController {
     this.navigation.close();
     this.chromeLayout.close();
     this.interactions.close();
+    this.link?.close();
   }
 }

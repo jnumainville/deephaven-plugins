@@ -20,7 +20,8 @@ import type { ViewState } from '../src/chart/ViewState';
 export function interactionScene(
   options: SceneOptions,
   savedView?: ViewState,
-  format: TickFormatter = (_axis, value) => value.toString()
+  format: TickFormatter = (_axis, value) => value.toString(),
+  target: HTMLElement | null = document.getElementById('chart')
 ): {
   controller: ChartController;
   model: SceneModel & { events: EventRequests };
@@ -35,8 +36,8 @@ export function interactionScene(
   point: (slot: number) => readonly [number, number];
   close: () => void;
 } {
-  const host = document.getElementById('chart');
-  if (!(host instanceof HTMLDivElement)) throw new Error('Missing chart');
+  if (!(target instanceof HTMLDivElement)) throw new Error('Missing chart');
+  const host = target;
   host.className = 'sonar-chart';
   host.tabIndex = 0;
   const stylesheet = document.createElement('style');

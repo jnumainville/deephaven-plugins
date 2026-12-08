@@ -359,7 +359,7 @@ test('all crosshairs track exact unified samples and drop hidden traces', async 
         fill_gradient: ['#38bdf800', '#38bdf8'],
       },
     };
-    const spec = new SceneModel({ rows: 100 }).spec;
+    const { spec } = new SceneModel({ rows: 100 });
     spec.options = { ...spec.options, ...options.chart };
     spec.layers[0].mark = 'area';
     spec.layers[0].options = { ...spec.layers[0].options, ...options.chart };
@@ -408,8 +408,8 @@ test('all crosshairs track exact unified samples and drop hidden traces', async 
   const verify = async (): Promise<void> => {
     const result = await page.evaluate(() => {
       const { state } = window.sonarInteractions;
-      const hits = state.interaction!.hits;
-      const viewport = state.chrome!.viewport;
+      const { hits } = state.interaction!;
+      const { viewport } = state.chrome!;
       return [
         ...document.querySelectorAll('[data-testid="sonar-tracking-point"]'),
       ].map((node, i) => {
@@ -495,8 +495,9 @@ test('short panes allow complete hover details within the chart, including long 
       ...base.options,
       legend: false,
       hover: 'x',
-      hover_template:
-        '%{label}\nx: %{x}\ny: %{y}\nDetail: ' + 'LongUnbrokenValue'.repeat(4),
+      hover_template: `%{label}\nx: %{x}\ny: %{y}\nDetail: ${'LongUnbrokenValue'.repeat(
+        4
+      )}`,
     };
     const spec = {
       ...base,
@@ -549,7 +550,7 @@ test('short panes allow complete hover details within the chart, including long 
     await expect(tooltip).toHaveAttribute('data-scrollable', 'false');
     const measured = await tooltip.evaluate(element => {
       const { state } = window.sonarInteractions;
-      const pane = state.interaction!.hits[0].pane;
+      const { pane } = state.interaction!.hits[0];
       const viewport = state.chrome!.axes.find(axis => axis.pane === pane)!
         .viewport!;
       const host = document.querySelector('#chart')!.getBoundingClientRect();
@@ -569,8 +570,9 @@ test('short panes allow complete hover details within the chart, including long 
     expect(measured.inside).toBe(true);
     expect(measured.clippedX).toBe(false);
     expect(measured.clippedY).toBe(false);
-    if (slot === 46)
+    if (slot === 46) {
       expect(measured.height).toBeGreaterThan(measured.paneHeight);
+    }
     await page.screenshot({
       path: testInfo.outputPath(`unclipped-hover-${slot}.png`),
     });
@@ -697,7 +699,7 @@ test('hover swatches use picked row colors and symbols without legend entries', 
         color_scale: ['red', 'blue'],
       },
     } satisfies Entry.SceneOptions;
-    const spec = new SceneModel(options).spec;
+    const { spec } = new SceneModel(options);
     spec.layers[0].channels.color = spec.layers[0].channels.y;
     window.sonarInteractions = interactionScene({ ...options, spec });
   });

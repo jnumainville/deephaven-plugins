@@ -72,7 +72,7 @@ export interface LayerFrame {
   readonly viewport: Viewport;
   readonly clips?: readonly Viewport[];
   readonly hidden?: ReadonlySet<string>;
-  readonly highlighted?: string;
+  readonly highlighted?: ReadonlySet<string>;
   readonly dimOpacity?: number;
   readonly styleSlots?: ReadonlyMap<bigint, number>;
   readonly selected?: ReadonlySet<number>;

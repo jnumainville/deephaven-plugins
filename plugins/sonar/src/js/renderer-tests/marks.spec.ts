@@ -160,13 +160,13 @@ for (const direction of ['up', 'down', 'left', 'right']) {
     page,
   }, testInfo) => {
     await page.goto('/renderer-tests/');
-    const pixels = await page.evaluate(async direction => {
+    const pixels = await page.evaluate(async gradientDirection => {
       const { markScene: create } = (await import(
         '/renderer-tests/markScene.ts' as string
       )) as { markScene: typeof markScene };
       const scene = await create('area', 'linear', false, false, false, {
         fill_gradient: ['red', 'blue'],
-        fill_gradient_direction: direction,
+        fill_gradient_direction: gradientDirection,
       });
       window.sonarMark = scene;
       const image = new Image();

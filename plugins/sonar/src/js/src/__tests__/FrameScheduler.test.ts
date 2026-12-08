@@ -34,6 +34,31 @@ it('coalesces 100 input invalidations into one GPU frame and retains the newest 
   jest.restoreAllMocks();
 });
 
+it('defers invalidations raised during draw until the GPU frame completes', async () => {
+  const callbacks: FrameRequestCallback[] = [];
+  jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+    callbacks.push(callback);
+    return callbacks.length;
+  });
+  let release: (() => void) | undefined;
+  const work = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const draw = jest.fn((): void => {
+    scheduler.invalidate();
+    scheduler.submitted(work, jest.fn(), jest.fn());
+  });
+  const scheduler = new FrameScheduler(draw);
+  scheduler.invalidate();
+  callbacks.shift()?.(0);
+  expect(callbacks).toHaveLength(0);
+  release?.();
+  await Promise.resolve();
+  expect(callbacks).toHaveLength(1);
+  scheduler.close();
+  jest.restoreAllMocks();
+});
+
 it('ignores completion and failures from an old device after recovery or close', async () => {
   const scheduler = new FrameScheduler(jest.fn());
   const completed = jest.fn();

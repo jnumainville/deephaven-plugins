@@ -38,6 +38,24 @@ class InteractionTest(unittest.TestCase):
             ):
                 sn.line(source, "X", "Y", crosshair=value)
 
+    def test_link_options(self):
+        """Keep page-level links as figure options and reject unimplemented sync."""
+        source = empty_table(3).update(["X=ii", "Y=(double)ii", "a=`not a link`"])
+        figure = sn.line(source, "X", "Y", link="a")
+        self.assertEqual("a", figure.spec["options"]["link"])
+        self.assertNotIn("link", figure.spec["layers"][0]["channels"])
+        self.assertEqual({"marks", "keys"}, set(figure.tables))
+        explicit = figure.update(link=sn.link("a", axes=["x", "y"], hover=False))
+        self.assertEqual(["x", "y"], explicit.spec["options"]["link"]["axes"])
+        for value in ("", {"name": "a", "axes": []}, {"name": "a", "bogus": 1}):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "INVALID_OPTION"),
+            ):
+                sn.line(source, "X", "Y", link=value)
+        with self.assertRaisesRegex(ValueError, "UNSUPPORTED_OPTION"):
+            sn.link("a", selection=True)
+
     def test_hover_columns_and_live_stats(self):
         """Keep extra strings dictionary encoded and statistics live per original group."""
         source = input_table(

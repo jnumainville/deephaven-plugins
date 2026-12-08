@@ -12,6 +12,7 @@ from deephaven.execution_context import ExecutionContext, get_exec_ctx
 from deephaven.table import Table
 
 from .errors import Json, SonarError
+from .linking import validate_link
 from .spec import Layer
 
 Callback = Callable[[dict[str, Json] | None], object]
@@ -101,6 +102,7 @@ def validate_options(options: Mapping[str, Json]) -> None:
         raise SonarError(
             "INVALID_OPTION", "legend_stats must be unique supported statistic names"
         )
+    validate_link(options.get("link"))
     if "hover_template" in options and not isinstance(options["hover_template"], str):
         raise SonarError("INVALID_OPTION", "hover_template must be a string")
     fps = options.get("max_fps")

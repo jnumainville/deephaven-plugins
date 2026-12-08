@@ -48,7 +48,8 @@ export class ChartViewControls {
     private readonly invalidate: (data?: boolean) => void,
     private readonly error: (error: Error) => void,
     private readonly save: (state: ViewState) => void,
-    private initial?: ViewState
+    private initial?: ViewState,
+    private readonly lead: () => void = () => undefined
   ) {
     this.full =
       model.spec?.options.interactive === undefined ||
@@ -70,13 +71,18 @@ export class ChartViewControls {
       this.initial.mode === 'select' && !this.full ? 'pan' : this.initial.mode;
   }
 
-  /** Snapshot legend changes immediately and debounce expensive relayout callbacks. */
-  changed = (relayout = true): void => {
+  /**
+   * Snapshot legend changes immediately and debounce expensive relayout callbacks.
+   * Local relayouts make this figure its link group's range source; ranges
+   * received from linked figures pass `local = false`.
+   */
+  changed = (relayout = true, local = true): void => {
     const renderer = this.renderer();
     if (renderer === undefined || this.closed) return;
     this.initial = viewState(renderer, this.navigation.mode);
     this.save(this.initial);
     if (!relayout) return;
+    if (local) this.lead();
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;

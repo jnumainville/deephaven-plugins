@@ -159,3 +159,13 @@ export function scaleValue(scale: AxisScale, position: number): Scalar {
     ? scale.origin + BigInt(Math.round(offset))
     : scale.origin + offset;
 }
+
+/** Locate an exact data value as a 0..1 fraction of the visible domain (inverse of scaleValue). */
+export function scaleFraction(scale: AxisScale, value: Scalar): number {
+  const position = project(
+    relative(value, scale.origin),
+    scale.origin,
+    scale.type
+  );
+  return (position - scale.min) / (scale.max - scale.min);
+}

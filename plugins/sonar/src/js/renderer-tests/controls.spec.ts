@@ -228,8 +228,9 @@ test('PNG keeps both lines of top legend labels without vertical clipping', asyn
       y,
       maxWidth
     ) {
-      if (this.fillStyle === '#ff0000')
+      if (this.fillStyle === '#ff0000') {
         draws.push({ text, x, y, font: this.font });
+      }
       if (maxWidth === undefined) original.call(this, text, x, y);
       else original.call(this, text, x, y, maxWidth);
     };
@@ -242,8 +243,10 @@ test('PNG keeps both lines of top legend labels without vertical clipping', asyn
     const bitmap = await createImageBitmap(blob);
     const actual = document.createElement('canvas');
     const reference = document.createElement('canvas');
-    actual.width = reference.width = bitmap.width;
-    actual.height = reference.height = bitmap.height;
+    actual.width = bitmap.width;
+    actual.height = bitmap.height;
+    reference.width = bitmap.width;
+    reference.height = bitmap.height;
     const context = actual.getContext('2d')!;
     context.drawImage(bitmap, 0, 0);
     bitmap.close();

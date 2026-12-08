@@ -105,6 +105,7 @@ def mark(  # noqa: PLR0913 -- Explicit interaction callbacks stay typed and disc
                 "hover_anchor",
                 "hover_side",
                 "crosshair",
+                "link",
                 "fill_gradient_direction",
                 "legend",
                 "render_on",

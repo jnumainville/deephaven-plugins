@@ -587,6 +587,37 @@ their source pane so short/narrow panes do not truncate ordinary hover details.
 Long content wraps; lists exceeding 240px scroll. Defaults are pointer anchoring
 for unified hover and data anchoring otherwise.
 
+### Linked figures
+
+Figures on the same page that share a `link` name zoom/pan together and mirror
+each other's hover:
+
+```python
+from deephaven import time_table
+import deephaven.plot.sonar as sn
+
+trades = time_table("PT0.1s").update(
+    [
+        "Ts=Timestamp",
+        "Sym=ii % 2 == 0 ? `AAPL` : `MSFT`",
+        "Px=100 + sin(ii / 10.0) + (ii % 2) * 5",
+        "Size=(int)(ii % 50) + 1",
+    ]
+)
+
+prices = sn.line(trades, x="Ts", y="Px", by="Sym", link="desk")
+volume = sn.bar(trades, x="Ts", y="Size", by="Sym", link="desk")
+```
+
+`link="desk"` syncs the `x` axis range, a mirrored crosshair and the hovered
+`by` group's highlight. Use `link=sn.link("desk", axes=["x", "y"], hover=False)`
+to pick axes (matched by name, including `y_right_1`) or disable hover sync.
+Ranges are exchanged as wall-clock values, so calendar and non-calendar time
+axes stay aligned. The figure you last navigated leads; following a live edge
+there drives linked figures (they show as paused). Linking is browser-only and
+adds no tables or server traffic. Selection/visibility sync are not implemented
+yet and raise `UNSUPPORTED_OPTION`.
+
 Window buttons preserve y by default. Opt into visible-delivered-endpoint fitting
 with `x_axis=sn.axis(fit_y_on_window=True, range_buttons=[...])`.
 Explicit fixed y ranges are preserved. This fits the currently delivered detail,
@@ -974,9 +1005,9 @@ Exactly two tables cross the export boundary, regardless of composition size.
 Internal per-layer engine tables are merged; no Python per-tick listener,
 per-layer client subscription, or per-row Python callback is used.
 
-| Table   | Columns                                                                                                                                                                         |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `marks` | `Layer` int, `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int; typed channel slots                                                                                            |
+| Table   | Columns                                                                                                                                                                                                                                      |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `marks` | `Layer` int, `GroupId` long, `Lod` int, `RowIdHi`/`RowIdLo` int; typed channel slots                                                                                                                                                         |
 | `keys`  | `Kind` int (0 group, 1 category, 2 calendar session, 3 source summary), `Layer` int, `Axis` string, `Id` long, `Key` string, `Label` string, `Order` long; `B0…` nullable strings; optional `Style_*` overrides and `Stat_*` display columns |
 
 - Slots: `F0…` double, `I0Hi`/`I0Lo` int pairs, `C0…` long category ids.
@@ -1236,22 +1267,22 @@ not the measured number of resulting marks applied by the client.
   metadata records the installed Python plugin version and local built JS bundle
   SHA-256; rebuild/reinstall before measuring so that bundle matches the server.
 
-| JSON field                                   | Meaning                                                               |
-| -------------------------------------------- | --------------------------------------------------------------------- |
-| `metrics.fps`                                | GPU-completed frames per second, not rAF cadence                      |
-| `metrics.stages.cpu_frame`                   | CPU draw preparation, including sync/upload when required             |
-| `metrics.gpu_ms_per_frame`                   | Optional timestamp-query render-pass duration; otherwise null         |
-| `metrics.ingest_rows_per_s`                  | Applied added/modified rows per second; excludes snapshots            |
-| `metrics.stages.transport_decode`            | Changed-cell copying **and** full-index reconciliation                |
-| `metrics.stages.reconcile`                   | Subset of transport cost: full-index read and survivor matching       |
-| `metrics.stages.arena_apply` / `sync_upload` | Storage/topology and GPU synchronization costs                        |
-| `metrics.stages.input_to_completion`         | Handled input to GPU completion, not display presentation             |
-| `startup.first_paint_ms`                     | Model construction to first GPU-completed data frame                  |
-| `startup.figure_open_to_completed_ms`        | Console assignment to observed first completed frame                  |
-| `startup.startup_ms`                        | First-occurrence model/spec/fetch/subscribe/receive/decode/apply/device/submit/complete milestones, relative to model construction |
-| `startup.stages.{marks,keys}_snapshot_column_*` | Initial per-column public-API extraction costs                     |
-| `metrics.vram_mb`                            | Owned GPU buffer MiB; excludes swapchain, textures, and driver memory |
-| `interaction`                                | Browser rAF cadence/gaps and main-thread long tasks during zoom       |
+| JSON field                                      | Meaning                                                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `metrics.fps`                                   | GPU-completed frames per second, not rAF cadence                                                                                   |
+| `metrics.stages.cpu_frame`                      | CPU draw preparation, including sync/upload when required                                                                          |
+| `metrics.gpu_ms_per_frame`                      | Optional timestamp-query render-pass duration; otherwise null                                                                      |
+| `metrics.ingest_rows_per_s`                     | Applied added/modified rows per second; excludes snapshots                                                                         |
+| `metrics.stages.transport_decode`               | Changed-cell copying **and** full-index reconciliation                                                                             |
+| `metrics.stages.reconcile`                      | Subset of transport cost: full-index read and survivor matching                                                                    |
+| `metrics.stages.arena_apply` / `sync_upload`    | Storage/topology and GPU synchronization costs                                                                                     |
+| `metrics.stages.input_to_completion`            | Handled input to GPU completion, not display presentation                                                                          |
+| `startup.first_paint_ms`                        | Model construction to first GPU-completed data frame                                                                               |
+| `startup.figure_open_to_completed_ms`           | Console assignment to observed first completed frame                                                                               |
+| `startup.startup_ms`                            | First-occurrence model/spec/fetch/subscribe/receive/decode/apply/device/submit/complete milestones, relative to model construction |
+| `startup.stages.{marks,keys}_snapshot_column_*` | Initial per-column public-API extraction costs                                                                                     |
+| `metrics.vram_mb`                               | Owned GPU buffer MiB; excludes swapchain, textures, and driver memory                                                              |
+| `interaction`                                   | Browser rAF cadence/gaps and main-thread long tasks during zoom                                                                    |
 
 Percentiles retain at most 4096 timing samples; aggregate counts, means, and
 maxima cover the whole measurement window. `pick_ms` is mean end-to-end GPU

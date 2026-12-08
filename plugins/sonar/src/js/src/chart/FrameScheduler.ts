@@ -4,6 +4,8 @@ export class FrameScheduler {
 
   private busy = false;
 
+  private drawing = false;
+
   private requested = false;
 
   private generation = 0;
@@ -26,6 +28,7 @@ export class FrameScheduler {
     if (
       this.closed ||
       this.busy ||
+      this.drawing ||
       this.frame !== undefined ||
       this.timer !== undefined
     ) {
@@ -46,7 +49,14 @@ export class FrameScheduler {
       this.frame = undefined;
       this.requested = false;
       this.lastFrame = performance.now();
-      this.draw();
+      // Invalidations raised while drawing wait for this frame's GPU completion.
+      this.drawing = true;
+      try {
+        this.draw();
+      } finally {
+        this.drawing = false;
+      }
+      if (this.requested && !this.busy) this.invalidate();
     });
   }
 

@@ -15,6 +15,7 @@ from .annotations import annotations, band, hline, marker, rect, text, vline
 from .composition import beside, layer, stack
 from .errors import SonarError
 from .figure import Figure, from_spec
+from .linking import link
 from .spec import Axis, axis, schema
 
 __all__ = [
@@ -34,6 +35,7 @@ __all__ = [
     "hline",
     "layer",
     "line",
+    "link",
     "mark",
     "marker",
     "ohlc",

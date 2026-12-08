@@ -40,7 +40,7 @@ export function groupUniforms(
   );
   if (
     frame.highlighted !== undefined &&
-    frame.highlighted !== group.description.id
+    !frame.highlighted.has(group.description.id)
   ) {
     floats[72] *= frame.dimOpacity ?? 0.3;
   }

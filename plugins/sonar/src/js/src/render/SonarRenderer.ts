@@ -69,7 +69,8 @@ export class SonarRenderer {
 
   readonly hidden = new Set<string>();
 
-  highlighted?: string;
+  /** Legend item ids drawn at full opacity; others dim. Undefined means no highlight. */
+  highlighted?: ReadonlySet<string>;
 
   selected?: ReadonlySet<number>;
 
@@ -669,18 +670,38 @@ export class SonarRenderer {
     for (const axis of new Set(
       pane === undefined ? this.axes.values() : this.axesForPane(pane).values()
     )) {
-      axis.manual = undefined;
-      axis.expanded = undefined;
-      axis.liveInitialized = false;
-      if (streamingEnabled(axis)) {
-        axis.following = axis.definition.options.follow === true;
-        axis.window =
+      SonarRenderer.resetAxis(axis);
+    }
+  }
+
+  /** Return one shared axis to its configured autorange or follow behavior. */
+  static resetAxis(axis: AxisState): void {
+    Object.assign(axis, {
+      manual: undefined,
+      expanded: undefined,
+      liveInitialized: false,
+    });
+    if (streamingEnabled(axis)) {
+      Object.assign(axis, {
+        following: axis.definition.options.follow === true,
+        window:
           axis.definition.options.window_span === undefined
             ? undefined
-            : windowSpan(axis.definition.options.window_span);
-      }
-      updateStreaming(axis, axis.fitted ?? axis.automatic);
+            : windowSpan(axis.definition.options.window_span),
+      });
     }
+    updateStreaming(axis, axis.fitted ?? axis.automatic);
+  }
+
+  /** Every distinct axis state with this name in any pane; shared axes appear once. */
+  axesNamed(name: string): AxisState[] {
+    return [
+      ...new Set(
+        [...this.axes]
+          .filter(([id]) => this.axisNames.get(id)?.name === name)
+          .map(([, state]) => state)
+      ),
+    ];
   }
 
   /** Release figure resources, never the page's shared device. */

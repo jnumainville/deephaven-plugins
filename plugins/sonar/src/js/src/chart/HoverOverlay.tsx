@@ -86,6 +86,33 @@ export default function HoverOverlay({
   }, [hits, visible, state.loading, chrome.height, chrome.width]);
   return (
     <>
+      {state.linked.length > 0 && (
+        <svg
+          className="sonar-crosshair sonar-linked-crosshair"
+          width={chrome.width}
+          height={chrome.height}
+          aria-hidden="true"
+        >
+          {state.linked.map(line => (
+            <line
+              key={`${line.pane}/${line.axis}`}
+              data-testid="sonar-linked-crosshair"
+              x1={line.dimension === 'x' ? line.position : line.viewport.x}
+              x2={
+                line.dimension === 'x'
+                  ? line.position
+                  : line.viewport.x + line.viewport.width
+              }
+              y1={line.dimension === 'x' ? line.viewport.y : line.position}
+              y2={
+                line.dimension === 'x'
+                  ? line.viewport.y + line.viewport.height
+                  : line.position
+              }
+            />
+          ))}
+        </svg>
+      )}
       {pointer !== undefined && crosshair !== false && (
         <svg
           className="sonar-crosshair"

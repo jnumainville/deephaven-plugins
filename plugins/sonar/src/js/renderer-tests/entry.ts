@@ -37,6 +37,8 @@ export interface SceneOptions {
   chart?: Record<string, Json>;
   textLabels?: readonly string[];
   calendarSessions?: readonly (readonly [string, string, string])[];
+  /** Give group key rows distinct `by` display values (`G0`, `G1`, ...). */
+  byValues?: boolean;
 }
 
 /** Supply the same immutable inverse-session rows as the core producer. */
@@ -264,6 +266,14 @@ export class SceneModel {
             'Order',
             BigInt64Array.from({ length: groups }, (_, i) => BigInt(i)),
           ],
+          ...(options.byValues === true
+            ? [
+                [
+                  'B0',
+                  Array.from({ length: groups }, (_, i) => `G${i}`),
+                ] as const,
+              ]
+            : []),
         ]),
       },
     });

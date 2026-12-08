@@ -4,6 +4,7 @@ import type { Spec, Channel, Axis } from './sonar-spec';
 import { validateStreaming } from '../render/StreamingAxis';
 import { axisType } from '../render/AxisScale';
 import { validateLod } from '../model/LodMetadata';
+import { parseLink } from '../link/LinkBus';
 
 const validate = new Ajv({ strict: true }).compile<Spec>(schema);
 
@@ -94,6 +95,7 @@ export function validateSpec(value: unknown): Spec {
       }
     }
   }
+  parseLink(value.options.link);
   const layers = new Map(value.layers.map(layer => [layer.id, layer]));
   const panes = new Map(value.panes.map(pane => [pane.id, pane]));
   if (

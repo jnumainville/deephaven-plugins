@@ -45,11 +45,11 @@ it('reserves measured legend/last-label lanes and forwards uniform-only dimming'
     lastWidth: 90,
     colorbarWidth: 0,
   };
-  renderer.highlighted = 'another-group';
+  renderer.highlighted = new Set(['another-group']);
   renderer.draw(800, 400, 1, theme);
   const frame = backend.draw.mock.calls[0][2][0];
   expect(frame.dimOpacity).toBe(0.8);
-  expect(frame.highlighted).toBe('another-group');
+  expect(frame.highlighted).toEqual(new Set(['another-group']));
   expect(
     frame.viewport.x + frame.viewport.width + 90 + 230
   ).toBeLessThanOrEqual(800);

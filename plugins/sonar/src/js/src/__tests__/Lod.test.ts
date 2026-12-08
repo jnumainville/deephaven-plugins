@@ -95,7 +95,7 @@ it('draws delivered LOD groups and keeps whole-source bounds while refining to e
     min: -4000,
     max: 104000,
   });
-  const fitted = axis.fitted;
+  const { fitted } = axis;
   expect(lodChoices(renderer, 800, 600)[0].level).toBeGreaterThan(0);
   axis.manual = { ...axis.automatic, origin: BigInt(150), min: 0, max: 1 };
   const choice = lodChoices(renderer, 800, 600)[0];

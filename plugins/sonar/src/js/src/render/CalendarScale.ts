@@ -139,3 +139,15 @@ export function wallValue(
   }
   return scale.calendar.toWall(value);
 }
+
+/** Convert a public wall-clock timestamp to the scale's internal business coordinate. */
+export function businessValue(
+  scale: AxisScale,
+  value: number | bigint
+): number | bigint {
+  if (scale.calendar === undefined) return value;
+  if (typeof value !== 'bigint') {
+    throw new Error('INVALID_CALENDAR: exact timestamp required');
+  }
+  return scale.calendar.toBusiness(value);
+}
